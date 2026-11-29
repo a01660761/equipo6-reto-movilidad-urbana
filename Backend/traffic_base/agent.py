@@ -20,6 +20,34 @@ class Car(CellAgent):
         """
         pass
 
+class Car(CellAgent):
+    """
+    A car that follows a route one cell at a time.
+    """
+    def __init__(self, model, cell, *, route=None):
+        """
+        Creates a new car agent.
+        Args:
+            model: Model reference for the agent
+            cell: The initial position of the agent
+            route: Differentlyy from the first implementation, this is a list of coordinates 
+            representing the route the car will follow
+        """
+        path = (cell.coordinate,) if route is None else tuple(route)
+        if not path or path[0] != cell.coordinate:
+            raise ValueError("The route must start at the car's initial cell.")
+
+        super().__init__(model)
+        self.cell = cell
+        self.route = path
+        self.route_index = 0
+
+    def step(self): # take the next step in the route if there is oneinsside of the route list
+        if self.route_index + 1 < len(self.route):
+            next_position = self.route[self.route_index + 1]
+            self.cell = self.model.grid[next_position]
+            self.route_index += 1
+
 class Traffic_Light(FixedAgent):
     """
     Traffic light. Where the traffic lights are in the grid.

@@ -1,8 +1,16 @@
+"""
+I used ChatGPT-6.2 Sol for assistance and guidance in writing this code. Mainly for ideas and suggestions 
+on how to implement certain features, as well as explanations of certain concepts I didn't fully 
+understand. None of the code here was directly copied from ChatGPT-6.2 Sol nor was it directly generated 
+and inserted by the AI; I reviewed and validated whatever it gave me, prior to adding it myself.
+"""
+
 from mesa import Model
 from mesa.discrete_space import OrthogonalMooreGrid
 from .agent import *
 import json
 from pathlib import Path
+from collections import deque #BFS
 
 
 class CityModel(Model):
@@ -84,23 +92,39 @@ class CityModel(Model):
 
         self.running = True
 
-    def forward_position(self, position):
+    def forward_position(self, position, previous_position=None):
         x, y = position
-        if not (0 <= x < self.width and 0 <= y < self.height): # check if the position is within the grid boundaries
+        if not (0 <= x < self.width and 0 <= y < self.height):
             return None
 
-        # check if there is a Road agent in the current position and get its direction to calculate the next position
+        # check if the agent at the current position is a Road or Traffic_Light agent, 
+        # and get the direction of movement based on that agent
         for agent in self.grid[position].agents:
             if isinstance(agent, Road):
                 dx, dy = self.DIRECTION_OFFSETS[agent.direction]
-                next_x, next_y = x + dx, y + dy
-                if 0 <= next_x < self.width and 0 <= next_y < self.height: # only return the next position if it is within the grid boundaries
-                    return (next_x, next_y)
+                break
 
-        return None # out of bounds or no Road agent found
+            # conserve the previous direction of movement if the agent is a Traffic_Light 
+            # and the previous position is provided
+            if isinstance(agent, Traffic_Light) and previous_position is not None:
+                previous_x, previous_y = previous_position
+                if not (0 <= previous_x < self.width and 0 <= previous_y < self.height):
+                    return None
 
-    def forward_connection(self, position):
-        target = self.forward_position(position) # get the next position in the direction of the Road agent at the current position
+                dx, dy = x - previous_x, y - previous_y
+                if (dx, dy) not in self.DIRECTION_OFFSETS.values():
+                    return None # invalid direction
+                break
+        else: # linked to the for loop, if no Road or Traffic_Light agent is found at the current position then return None
+            return None
+        
+        next_x, next_y = x + dx, y + dy
+        if 0 <= next_x < self.width and 0 <= next_y < self.height:
+            return (next_x, next_y) # return the next position in the direction of the Road agent at the current position
+        return None
+
+    def forward_connection(self, position, previous_position=None):
+        target = self.forward_position(position, previous_position) # get the next position in the direction of the Road agent at the current position
         if target is None:
             return None
 
@@ -128,6 +152,79 @@ class CityModel(Model):
                     destinations.append((next_x, next_y))
 
         return destinations
+
+    def turn_connections(self, position):
+        x, y = position
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            return []
+
+        road = next(
+            (agent for agent in self.grid[position].agents if isinstance(agent, Road)),
+            None,
+        ) # check if there's a Road agent at the current position and get its direction
+
+        if road is None:
+            return []
+
+        forward_dx, forward_dy = self.DIRECTION_OFFSETS[road.direction]
+        turns = []
+        for direction, (dx, dy) in self.DIRECTION_OFFSETS.items():
+            if forward_dx * dx + forward_dy * dy != 0: # dot product to check if the direction is perpendicular to the current direction of the Road agent
+                continue
+
+            target_x, target_y = x + dx, y + dy
+            if not (0 <= target_x < self.width and 0 <= target_y < self.height):
+                continue
+
+            target = (target_x, target_y)
+            if any(
+                isinstance(agent, Road) and agent.direction == direction
+                for agent in self.grid[target].agents
+            ): # check if the incoming Road agent's direction matches the direction of the Road agent at the target position
+                turns.append(target)
+
+        return turns
+
+    def find_route(self, start, destination):
+        goal_x, goal_y = destination
+        if not (0 <= goal_x < self.width and 0 <= goal_y < self.height):
+            return None
+        if not any(isinstance(agent, Destination) for agent in self.grid[destination].agents):
+            return None  # discard if the destination is not a valid Destination agent
+
+        start_state = (start, None)
+        queue = deque([start_state]) # initialize a queue for BFS with the starting position and no previous position
+        parents = {start_state: None}
+
+        while queue:
+            state = queue.popleft()
+            position, previous_position = state
+
+            if position == destination:
+                route = []
+                # build the route by backtracking from the destination to the start using the parents 
+                # dictionary
+                while state is not None:
+                    route.append(state[0])
+                    state = parents[state]
+                return route[::-1] # return the route in the correct order from start to destination
+
+            # explore the possible next positions
+            options = self.turn_connections(position)
+            options.extend(self.destination_connections(position))
+            forward = self.forward_connection(position, previous_position)
+            if forward is not None:
+                options.append(forward)
+
+            # step through each of the possible next positions and add them to the queue if they haven't 
+            # been visited yet
+            for target in options:
+                next_state = (target, position)
+                if next_state not in parents:
+                    parents[next_state] = state
+                    queue.append(next_state)
+
+        return None
 
     def step(self):
         """Advance the model by one step."""
