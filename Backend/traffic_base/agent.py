@@ -1,3 +1,10 @@
+"""
+I used ChatGPT-6.2 Sol for assistance and guidance in writing this code. Mainly for ideas and suggestions 
+on how to implement certain features, as well as explanations of certain concepts I didn't fully 
+understand. None of the code here was directly copied from ChatGPT-6.2 Sol nor was it directly generated 
+and inserted by the AI; I reviewed and validated whatever it gave me, prior to adding it myself.
+"""
+
 from mesa.discrete_space import CellAgent, FixedAgent
 
 class Car(CellAgent):
