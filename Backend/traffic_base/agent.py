@@ -9,26 +9,6 @@ from mesa.discrete_space import CellAgent, FixedAgent
 
 class Car(CellAgent):
     """
-    Agent that moves randomly.
-    """
-    def __init__(self, model, cell):
-        """
-        Creates a new random agent.
-        Args:
-            model: Model reference for the agent
-            cell: The initial position of the agent
-        """
-        super().__init__(model)
-        self.cell = cell
-
-    def step(self):
-        """ 
-        Determines the new direction it will take, and then moves
-        """
-        pass
-
-class Car(CellAgent):
-    """
     A car that follows a route one cell at a time.
     """
     def __init__(self, model, cell, *, route=None):
