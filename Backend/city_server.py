@@ -1,12 +1,20 @@
 # TC2008B. Sistemas Multiagentes y Gráficas Computacionales
-# Python flask server to interact with webGL.
+# Python Flask server to interact with WebGL.
 # Octavio Navarro. 2024
+
+"""
+I used ChatGPT-6.2 Sol for assistance and guidance in writing this code. Mainly for ideas and suggestions 
+on how to implement certain features, as well as explanations of certain concepts I didn't fully 
+understand. None of the code here was directly copied from ChatGPT-6.2 Sol nor was it directly generated 
+and inserted by the AI; I reviewed and validated whatever it gave me, prior to adding it myself.
+"""
 
 import os
 from flask import Flask, request, jsonify
 from flask_cors import CORS, cross_origin
 from traffic_base.agent import *
 from traffic_base.model import CityModel
+from threading import Lock # used to ensure that the model is not updated while it is being accessed by another thread
 
 # Size of the board:
 number_agents = 10
@@ -14,6 +22,7 @@ width = 28
 height = 28
 cityModel = None
 currentStep = 0
+simulation_lock = Lock() # set as locked by default
 
 # This application will be used to interact with WebGL
 app = Flask("Traffic example")
@@ -48,6 +57,117 @@ def initModel():
         {"message": f"Parameters recieved, model initiated.\nSize: {width}x{height}"}
     )
 
+# this new route gets the map from the model and sends it to WebGL via a JSON
+@app.get("/api/map")
+@cross_origin()
+def get_city_map():
+    model = cityModel
+    if model is None:
+        return jsonify({"error": "The simulation has not been initialized."}), 409
+
+    cells = []
+    for cell in model.grid.all_cells:
+        x, z = cell.coordinate # uses z instead of y to match the 3D coordinate system used in WebGL
+        for agent in cell.agents:
+            if isinstance(agent, Road):
+                tile = {"type": "road", "dir": agent.direction} # define the tile as a road with the direction of the road
+            elif isinstance(agent, Obstacle):
+                tile = {"type": "obstacle"}
+            elif isinstance(agent, Destination):
+                tile = {"type": "destination"}
+            elif isinstance(agent, Traffic_Light):
+                tile = {"type": "trafficLight", "id": f"light_{x}_{z}"} # define the tile as a traffic light with a unique id based on its position
+            else:
+                continue
+
+            tile.update(x=x, z=z) # add the position of the tile to the dictionary
+            cells.append(tile)
+
+    return jsonify(
+        mapName=model.map_name,
+        width=model.width,
+        height=model.height,
+        cells=cells,
+    ) # returned JSON witht the dictionary of the map
+
+def city_state(model):
+    cars = []
+    for agent in model.agents:
+        if isinstance(agent, Car) and agent.cell is not None:
+            x, z = agent.cell.coordinate # fit the coordinate system used in WebGL (x, z) instead of the classic x & y
+            cars.append({"id": str(agent.unique_id), "x": x, "z": z}) # add the position of the car to the list of cars
+
+    lights = []
+    for light in model.traffic_lights:
+        x, z = light.cell.coordinate
+        lights.append({
+            "id": f"light_{x}_{z}", # use the sam ids as in the map route to identify the traffic lights
+            "state": "green" if light.state else "red",
+        }) # add the position and state of the traffic light to the list of lights
+
+    return {
+        "mapName": model.map_name,
+        "runId": model.run_id,
+        "step": model.steps,
+        "running": model.running,
+        "cars": cars,
+        "trafficLights": lights,
+        "completedTrips": model.completed_trips,
+    }
+
+# now this route mainly works while considering if there's a lock on the model, 
+# to avoid race conditions when updating the model while it's being accessed
+@app.get("/api/state")
+@cross_origin()
+def get_city_state():
+    with simulation_lock:
+        model = cityModel
+        if model is None:
+            return jsonify({"error": "Initialize the simulation first."}), 409
+        return jsonify(city_state(model))
+
+# reset the simulation to its initial state, with a new run_id and no cars in the grid
+@app.post("/api/reset")
+@cross_origin()
+def reset_city():
+    global cityModel, currentStep
+
+    model = CityModel(1, map_name="2025_base.txt")
+    start, goal = (0, 0), (32, 10) # define the start and goal positions for the demo route
+    route = model.find_route(start, goal)
+    if route is None:
+        return jsonify({"error": "Demo route is unreachable."}), 500
+
+    Car(model, model.grid[start], route=route) # create a new car at the start position with the demo route
+    with simulation_lock:
+        cityModel = model
+        currentStep = 0
+        return jsonify(city_state(model)) # return the state of the simulation after resetting it
+
+# determine if the simulation is running, and if so, advance it by one step
+@app.post("/api/step")
+@cross_origin()
+def advance_city():
+    global currentStep
+
+    data = request.get_json(silent=True) # "silent=True" means that if the request does not contain valid JSON, it will return None instead of raising an error
+    if not isinstance(data, dict) or not isinstance(data.get("runId"), str):
+        return jsonify({"error": "A runId is required to advance the simulation."}), 400
+
+    with simulation_lock:
+        model = cityModel
+        if model is None:
+            return jsonify({"error": "Initialize the simulation first."}), 409
+        if data["runId"] != model.run_id:
+            return jsonify({"error": "The simulation has been restarted."}), 409 # safe againts delayed requests from previous runs
+
+        if model.running:
+            model.step()
+            currentStep = model.steps
+            if model.completed_trips >= model.num_agents:
+                model.running = False # if all cars have completed their trips, stop the simulation
+
+        return jsonify(city_state(model))
 
 # This route will be used to get the positions of the agents
 @app.route("/getAgents", methods=["GET"])
@@ -129,8 +249,10 @@ def updateModel():
     if request.method == "GET":
         try:
             # Update the model and return a message to WebGL saying that the model was updated successfully
-            cityModel.step()
-            currentStep += 1
+            with simulation_lock: #again, if the lock is already acquired by another thread, this blocks the current thread until it's released
+                cityModel.step()
+                currentStep += 1
+
             return jsonify(
                 {
                     "message": f"Model updated to step {currentStep}.",
