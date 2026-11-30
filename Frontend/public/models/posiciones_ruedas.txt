@@ -1,0 +1,29 @@
+POSICIÓN DE LAS 4 RUEDAS DE CADA MODELO (centro de cada rueda)
+============================================================
+Ejes del OBJ: X = largo (frente en +X), Y = arriba, Z = ancho.
+Todas usan la misma rueda: rueda8bit.obj (centrada en el origen, eje de giro en X, rin hacia +X, radio 0.75).
+Si el rin queda hacia adentro, gira esa rueda 180 grados alrededor de Y antes de colocarla.
+
+deportivo  (largo 9.00, ancho 4.12, alto 3.00)
+   delantera, Z negativo : (+2.6250, 0.75, -1.6875)
+   delantera, Z positivo : (+2.6250, 0.75, +1.6875)
+   trasera,   Z negativo : (-2.6250, 0.75, -1.6875)
+   trasera,   Z positivo : (-2.6250, 0.75, +1.6875)
+
+pickup  (largo 9.75, ancho 4.12, alto 3.00)
+   delantera, Z negativo : (+3.0000, 0.75, -1.6875)
+   delantera, Z positivo : (+3.0000, 0.75, +1.6875)
+   trasera,   Z negativo : (-3.0000, 0.75, -1.6875)
+   trasera,   Z positivo : (-3.0000, 0.75, +1.6875)
+
+van  (largo 9.75, ancho 4.12, alto 3.38)
+   delantera, Z negativo : (+3.0000, 0.75, -1.6875)
+   delantera, Z positivo : (+3.0000, 0.75, +1.6875)
+   trasera,   Z negativo : (-3.0000, 0.75, -1.6875)
+   trasera,   Z positivo : (-3.0000, 0.75, +1.6875)
+
+hatchback  (largo 7.50, ancho 4.12, alto 3.00)
+   delantera, Z negativo : (+1.8750, 0.75, -1.6875)
+   delantera, Z positivo : (+1.8750, 0.75, +1.6875)
+   trasera,   Z negativo : (-2.2500, 0.75, -1.6875)
+   trasera,   Z positivo : (-2.2500, 0.75, +1.6875)

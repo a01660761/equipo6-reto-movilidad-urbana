@@ -1,6 +1,6 @@
 /*
  * Scene of the city: draws the map (roads, obstacles, destinations and
- * traffic lights) and the cars, using cubes and cylinders.
+ * traffic lights) and the cars, using the 8-bit models of the cars.
  * For now it uses the fake data from mock_api.ts.
  */
 
@@ -12,7 +12,7 @@ import { type Color } from '../libs/color.ts';
 import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
-import { cylinderAlongX } from '../libs/cylinder.ts';
+import { loadObj, type ObjPart } from '../libs/obj_loader.ts';
 import { mockMap, mockState, type CityMap, type CityState, type MapCell } from '../libs/mock_api.ts';
 
 // Define the shader code, using GLSL 3.00
@@ -34,29 +34,57 @@ const LAMP_COLOR: Color = [0.95, 0.80, 0.10, 1];
 const GREEN: Color = [0.10, 0.80, 0.20, 1];
 const RED: Color = [0.90, 0.15, 0.10, 1];
 
-// Parts of a car
-const BODY_COLOR: Color = [0.95, 0.45, 0.10, 1];
-const CABIN_COLOR: Color = [0.70, 0.85, 0.95, 1];
-const WHEEL_COLOR: Color = [0.08, 0.08, 0.08, 1];
-const HUB_COLOR: Color = [0.75, 0.75, 0.75, 1];
-const WHEEL_RADIUS = 0.12;
-const WHEEL_WIDTH = 0.10;
-// Position of each wheel in the car: [x (side), z (front is positive)]
-const WHEEL_POSITIONS: [number, number][] = [
-    [-0.27, 0.28], [0.27, 0.28], [-0.27, -0.28], [0.27, -0.28],
+// Models of the cars (the files are in public/models). In the model files the
+// front of the car is the +x direction, the wheels are centered in x = front
+// and x = rear, at z = +-WHEEL_SIDE, and they have a radius of 0.75.
+type CarModel = {
+    file: string;
+    front: number;
+    rear: number;
+};
+const CAR_MODELS: CarModel[] = [
+    { file: 'deportivo_rojo', front: 2.625, rear: -2.625 },
+    { file: 'pickup_naranja', front: 3.0, rear: -3.0 },
+    { file: 'van_blanco', front: 3.0, rear: -3.0 },
+    { file: 'hatchback_celeste', front: 1.875, rear: -2.25 },
+];
+const WHEEL_SIDE = 1.6875;
+const WHEEL_HEIGHT = 0.75;
+// The models are about 9 units long, and a cell of the city is 1 unit
+const MODEL_SCALE = 0.1;
+const WHEEL_RADIUS = 0.75 * MODEL_SCALE;
+// Name of the material of the paint, to give each car its own color
+const PAINT_MATERIAL = 'RedPaint';
+const PAINT_COLORS: Color[] = [
+    [0.80, 0.04, 0.09, 1],
+    [0.10, 0.30, 0.85, 1],
+    [0.95, 0.80, 0.10, 1],
+    [0.10, 0.65, 0.25, 1],
+    [0.95, 0.45, 0.10, 1],
+    [0.90, 0.90, 0.90, 1],
+    [0.55, 0.20, 0.75, 1],
 ];
 // Height of the top of the road, where the cars drive
 const GROUND = 0.05;
 
-// A car of the simulation. In the car, the front is the +z direction.
+// A car of the simulation. In the scene, the front of the car is the +z direction.
 type Car = {
     id: string;
+    model: number;          // Index in CAR_MODELS
+    paint: Color;           // Color of the paint of this car
     from: Vec3;             // Position at the start of the step
     to: Vec3;               // Position at the end of the step
     pos: Vec3;              // Current position, between from and to
     heading: number;        // Rotation around the Y axis (radians)
     distance: number;       // Distance traveled before the current step
     stepLength: number;     // Distance of the current step
+};
+
+// A part of a model that is already in the scene, with the name of its object
+type ModelPart = {
+    name: string;
+    material: string;
+    color: Color;
 };
 
 class CityScene extends Scene {
@@ -69,6 +97,11 @@ class CityScene extends Scene {
     lamps: Map<string, Object3DProgram> = new Map();
     // The cars in the scene, by id
     cars: Map<string, Car> = new Map();
+    // Number of cars created, to choose the model and the color of the next one
+    carCount: number = 0;
+    // Parts of the body of each model of car, and of the wheel
+    carParts: ModelPart[][] = [];
+    wheelParts: ModelPart[] = [];
 
     // Simulation step shown, and time since the last update (in milliseconds)
     step: number = 0;
@@ -76,7 +109,12 @@ class CityScene extends Scene {
     elapsed: number = 0;
     updateDelay: number = 1000;
 
-    constructor(gl: WebGL2RenderingContext, city: CityMap) {
+    constructor(
+        gl: WebGL2RenderingContext,
+        city: CityMap,
+        carModels: ObjPart[][],
+        wheelModel: ObjPart[],
+    ) {
         super(gl, {
             flat: {vs: vsFlatGLSL, fs: fsFlatGLSL},
         });
@@ -95,7 +133,12 @@ class CityScene extends Scene {
 
         // Base shapes, to be replicated for every element of the city
         this.addObject('cube', 'flat', cubeFaceColors(0.5), [1, 1, 1, 1]);
-        this.addObject('wheel', 'flat', cylinderAlongX(16), WHEEL_COLOR);
+
+        // Every part of the models of the cars is an object of the scene
+        this.wheelParts = this.addModel('wheel', wheelModel);
+        carModels.forEach((model, i) => {
+            this.carParts.push(this.addModel(`car${i}`, model));
+        });
 
         for (const cell of city.cells) {
             this.buildCell(cell);
@@ -103,6 +146,15 @@ class CityScene extends Scene {
 
         // Show the first state of the simulation
         this.applyState(mockState(0));
+    }
+
+    // Adds the parts of a model as objects of the scene
+    addModel(prefix: string, parts: ObjPart[]): ModelPart[] {
+        return parts.map((part) => {
+            const name = `${prefix}_${part.material}`;
+            this.addObject(name, 'flat', part.arrays, part.color);
+            return { name: name, material: part.material, color: part.color };
+        });
     }
 
     // The server sends z counting from the bottom of the map file.
@@ -166,6 +218,8 @@ class CityScene extends Scene {
                 // A new car appears directly in its cell
                 this.cars.set(car.id, {
                     id: car.id,
+                    model: this.carCount % CAR_MODELS.length,
+                    paint: PAINT_COLORS[this.carCount % PAINT_COLORS.length],
                     from: target,
                     to: target,
                     pos: V3.create(target[0], target[1], target[2]),
@@ -173,6 +227,7 @@ class CityScene extends Scene {
                     distance: 0,
                     stepLength: 0,
                 });
+                this.carCount++;
             } else {
                 // An existing car starts moving from where it is now
                 existing.distance += existing.stepLength;
@@ -251,43 +306,53 @@ class CityScene extends Scene {
         this.drawTransformed('cube', object.color, transforms, viewProjectionMatrix);
     }
 
-    // Draws one part of a car. The transformations are applied in this order:
-    // scale, roll (wheels), offset inside the car, heading of the car,
-    // and position of the car in the city.
+    // Draws one part of a car. The offset is in the units of the model files.
+    // The transformations are applied in this order: roll and turn of the
+    // wheels, offset inside the car, scale of the model, heading of the car
+    // (with 90 degrees less, because the front of the model is +x and the
+    // front of the car in the scene is +z), and position of the car in the city.
     drawPart(
         shape: string,
         color: Color,
         car: Car,
         offset: number[],
         roll: number,
-        scale: number[],
+        turn: number,
         viewProjectionMatrix: Mat4,
     ): void {
         let transforms: Mat4 = M4.identity();
-        transforms = M4.multiply(M4.scale(V3.create(scale[0], scale[1], scale[2])), transforms);
         transforms = M4.multiply(M4.rotationX(roll), transforms);
+        transforms = M4.multiply(M4.rotationY(turn), transforms);
         transforms = M4.multiply(M4.translation(V3.create(offset[0], offset[1], offset[2])), transforms);
-        transforms = M4.multiply(M4.rotationY(car.heading), transforms);
+        transforms = M4.multiply(M4.scale(V3.create(MODEL_SCALE, MODEL_SCALE, MODEL_SCALE)), transforms);
+        transforms = M4.multiply(M4.rotationY(car.heading - Math.PI / 2), transforms);
         transforms = M4.multiply(M4.translation(car.pos), transforms);
 
         this.drawTransformed(shape, color, transforms, viewProjectionMatrix);
     }
 
     drawCar(car: Car, t: number, viewProjectionMatrix: Mat4): void {
-        // Body and cabin
-        this.drawPart('cube', BODY_COLOR, car, [0, 0.22, 0], 0, [0.46, 0.16, 0.90], viewProjectionMatrix);
-        this.drawPart('cube', CABIN_COLOR, car, [0, 0.37, -0.05], 0, [0.34, 0.14, 0.45], viewProjectionMatrix);
+        // Body, every material with its own color (the paint is the one of the car)
+        for (const part of this.carParts[car.model]) {
+            const color = part.material === PAINT_MATERIAL ? car.paint : part.color;
+            this.drawPart(part.name, color, car, [0, 0, 0], 0, 0, viewProjectionMatrix);
+        }
 
         // The wheels roll as the car advances: angle = distance / radius
         const roll = (car.distance + t * car.stepLength) / WHEEL_RADIUS;
+        const model = CAR_MODELS[car.model];
 
-        for (const [x, z] of WHEEL_POSITIONS) {
-            const offset = [x, WHEEL_RADIUS, z];
-            this.drawPart('wheel', WHEEL_COLOR, car, offset, roll,
-                          [WHEEL_WIDTH / 2, WHEEL_RADIUS, WHEEL_RADIUS], viewProjectionMatrix);
-            // A light bar on the wheel, to see how it turns
-            this.drawPart('cube', HUB_COLOR, car, offset, roll,
-                          [WHEEL_WIDTH + 0.02, 0.03, WHEEL_RADIUS * 1.6], viewProjectionMatrix);
+        // The wheel model has its axis along x, with the rim towards +x.
+        // It is turned 90 degrees, so the rim is on the outside of the car.
+        // The roll has the opposite sign on the two sides of the car.
+        for (const x of [model.front, model.rear]) {
+            for (const side of [1, -1]) {
+                const offset = [x, WHEEL_HEIGHT, side * WHEEL_SIDE];
+                for (const part of this.wheelParts) {
+                    this.drawPart(part.name, part.color, car, offset,
+                                  -side * roll, -side * Math.PI / 2, viewProjectionMatrix);
+                }
+            }
         }
     }
 
@@ -339,7 +404,7 @@ class CityScene extends Scene {
 /*
  * Main function to initialize the WebGL context and create the scene.
  */
-function main(): void {
+async function main(): Promise<void> {
     const canvas = document.querySelector('canvas');
     if (!canvas) {
         throw new Error('No canvas element found in the document');
@@ -350,7 +415,14 @@ function main(): void {
         throw new Error('WebGL2 is not supported by this browser');
     }
 
-    const scene = new CityScene(gl, mockMap());
+    // Load the models of the cars before creating the scene
+    const wheelModel = await loadObj('/models/rueda8bit.obj');
+    const carModels: ObjPart[][] = [];
+    for (const model of CAR_MODELS) {
+        carModels.push(await loadObj(`/models/${model.file}_sinruedas.obj`));
+    }
+
+    const scene = new CityScene(gl, mockMap(), carModels, wheelModel);
     scene.setupUI();
     scene.draw(0);
 }
