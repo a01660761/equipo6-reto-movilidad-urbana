@@ -41,6 +41,7 @@ class CityModel(Model):
             dataDictionary = json.load(dictionary_file) # load the map dictionary directly from the city_files directory
 
         self.num_agents = N
+        self.completed_trips = 0
         self.traffic_lights = []
 
         # Load the map file. The map file is a text file where each character represents an agent.

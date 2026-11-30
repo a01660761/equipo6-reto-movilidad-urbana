@@ -26,14 +26,23 @@ class Car(CellAgent):
 
         super().__init__(model)
         self.cell = cell
-        self.route = path
+        self.route = path if route is not None else None # specify the route as a list of coordinates, if provided; otherwise, set it to None
         self.route_index = 0
 
-    def step(self): # take the next step in the route if there is oneinsside of the route list
+    def step(self):
+        if self.cell is None or self.route is None:
+            return
+
         if self.route_index + 1 < len(self.route):
             next_position = self.route[self.route_index + 1]
             self.cell = self.model.grid[next_position]
             self.route_index += 1
+
+        if self.route_index == len(self.route) - 1 and any(
+            isinstance(agent, Destination) for agent in self.cell.agents
+        ): # check if the car has reached its destination
+            self.remove() # remove the car from the simulation (now that cell references a None object - the car is effectively removed from the simulation)
+            self.model.completed_trips += 1
 
 class Traffic_Light(FixedAgent):
     """
