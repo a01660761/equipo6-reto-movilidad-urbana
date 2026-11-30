@@ -1,7 +1,7 @@
 /*
  * Scene of the city: draws the map (roads, obstacles, destinations and
  * traffic lights) and the cars, using the 8-bit models of the cars.
- * For now it uses the fake data from mock_api.ts.
+ * The map and the state of the simulation come from the Flask server.
  */
 
 'use strict';
@@ -13,7 +13,7 @@ import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
 import { loadObj, type ObjPart } from '../libs/obj_loader.ts';
-import { mockMap, mockState, type CityMap, type CityState, type MapCell } from '../libs/mock_api.ts';
+import { resetCity, getCityMap, stepCity, type CityMap, type CityState, type MapCell } from '../libs/city_api.ts';
 
 // Define the shader code, using GLSL 3.00
 import vsFlatGLSL from '../assets/shaders/vs_flat.glsl?raw';
@@ -103,6 +103,11 @@ class CityScene extends Scene {
     carParts: ModelPart[][] = [];
     wheelParts: ModelPart[] = [];
 
+    // Id of the current run of the simulation, given by the server
+    runId: string = '';
+    // True while a request for the next step is waiting for the server
+    waiting: boolean = false;
+
     // Simulation step shown, and time since the last update (in milliseconds)
     step: number = 0;
     running: boolean = true;
@@ -114,6 +119,7 @@ class CityScene extends Scene {
         city: CityMap,
         carModels: ObjPart[][],
         wheelModel: ObjPart[],
+        state: CityState,
     ) {
         super(gl, {
             flat: {vs: vsFlatGLSL, fs: fsFlatGLSL},
@@ -145,7 +151,7 @@ class CityScene extends Scene {
         }
 
         // Show the first state of the simulation
-        this.applyState(mockState(0));
+        this.applyState(state);
     }
 
     // Adds the parts of a model as objects of the scene
@@ -203,6 +209,7 @@ class CityScene extends Scene {
 
     // Updates the scene with the state of the simulation
     applyState(state: CityState): void {
+        this.runId = state.runId;
         this.step = state.step;
         this.running = state.running;
 
@@ -259,6 +266,25 @@ class CityScene extends Scene {
                 lamp.color = light.state === 'green' ? GREEN : RED;
             }
         }
+    }
+
+    // Asks the server for the next step of the simulation, one request at a time
+    async requestStep(): Promise<void> {
+        this.waiting = true;
+        const state = await stepCity(this.runId);
+        this.waiting = false;
+
+        if (state === null) {
+            // Stop asking, so the server is not flooded with failed requests
+            this.running = false;
+            console.log('Could not get the next step. The simulation stopped.');
+            return;
+        }
+
+        console.log(`Step ${state.step}: ${state.cars.length} cars, ` +
+                    `completed trips: ${state.completedTrips}`);
+        this.elapsed = 0;
+        this.applyState(state);
     }
 
     // Draws a shape with the final matrix already built
@@ -360,11 +386,10 @@ class CityScene extends Scene {
         const { gl } = this;
 
         // Ask for the next step of the simulation after the delay
-        if (this.running) {
+        if (this.running && !this.waiting) {
             this.elapsed += deltaTime;
             if (this.elapsed >= this.updateDelay) {
-                this.elapsed = 0;
-                this.applyState(mockState(this.step + 1));
+                this.requestStep();
             }
         }
 
@@ -422,7 +447,15 @@ async function main(): Promise<void> {
         carModels.push(await loadObj(`/models/${model.file}_sinruedas.obj`));
     }
 
-    const scene = new CityScene(gl, mockMap(), carModels, wheelModel);
+    // Start a new run of the simulation and get the map of the city
+    const state = await resetCity();
+    const city = await getCityMap();
+    if (state === null || city === null) {
+        throw new Error('Could not connect to the server. Is the backend running?');
+    }
+    console.log(`Map ${city.mapName}: ${city.width} x ${city.height}, run ${state.runId}`);
+
+    const scene = new CityScene(gl, city, carModels, wheelModel, state);
     scene.setupUI();
     scene.draw(0);
 }
