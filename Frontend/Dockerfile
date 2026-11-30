@@ -4,9 +4,9 @@ FROM node:${NODE_VERSION}-alpine AS build_image
 
 WORKDIR /app/vite-app
 
-COPY package.json ./
+COPY package.json pnpm-lock.yaml ./
 
-RUN npm install
+RUN npm install --global pnpm@10.33.4 && pnpm install --frozen-lockfile
 
 # Copy source files into WORKDIR
 COPY . .
@@ -15,4 +15,4 @@ COPY . .
 EXPOSE 5173
 
 # Run the server
-CMD ["npx", "vite", "--host", "0.0.0.0", "--port", "5173"]
+CMD ["pnpm", "run", "dev"]

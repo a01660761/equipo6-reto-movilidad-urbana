@@ -14,4 +14,4 @@ ENV FLASK_PORT=8585
 ENV FLASK_DEBUG=false
 ENV PYTHONUNBUFFERED=1
 
-CMD ["python", "agents_server.py"]
+CMD ["python", "city_server.py"]
