@@ -11,6 +11,7 @@ from .agent import *
 import json
 from pathlib import Path
 from collections import deque #BFS
+from uuid import uuid4 # generate unique identifiers for agents
 
 
 class CityModel(Model):
@@ -41,6 +42,9 @@ class CityModel(Model):
             dataDictionary = json.load(dictionary_file) # load the map dictionary directly from the city_files directory
 
         self.num_agents = N
+        self.map_name = map_name
+        # note: .hex is a Property not a Method
+        self.run_id = uuid4().hex # when /init is called, a new run_id is generated to uniquely identify the simulation run
         self.completed_trips = 0
         self.traffic_lights = []
 
