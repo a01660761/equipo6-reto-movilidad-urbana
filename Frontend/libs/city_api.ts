@@ -44,6 +44,7 @@ export type CityState = {
     cars: CarState[];
     trafficLights: LightState[];
     completedTrips: number;
+    arrivals?: CarState[];
 };
 
 /* FUNCTIONS FOR THE INTERACTION WITH THE FLASK SERVER */

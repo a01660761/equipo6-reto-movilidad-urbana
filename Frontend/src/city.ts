@@ -51,7 +51,7 @@ const CAR_MODELS: CarModel[] = [
 const WHEEL_SIDE = 1.6875;
 const WHEEL_HEIGHT = 0.75;
 // The models are about 9 units long, and a cell of the city is 1 unit
-const MODEL_SCALE = 0.1;
+const MODEL_SCALE = 0.19;
 const WHEEL_RADIUS = 0.75 * MODEL_SCALE;
 // Name of the material of the paint, to give each car its own color
 const PAINT_MATERIAL = 'RedPaint';
@@ -87,6 +87,13 @@ type ModelPart = {
     color: Color;
 };
 
+function showSimulationStatus(message: string): void {
+    const status = document.querySelector('#simulation-status');
+    if (status) {
+        status.textContent = message;
+    }
+}
+
 class CityScene extends Scene {
 
     camera: Camera3D;
@@ -97,6 +104,7 @@ class CityScene extends Scene {
     lamps: Map<string, Object3DProgram> = new Map();
     // The cars in the scene, by id
     cars: Map<string, Car> = new Map();
+    arrivingCars = new Set<string>();
     // Number of cars created, to choose the model and the color of the next one
     carCount: number = 0;
     // Parts of the body of each model of car, and of the wheel
@@ -214,13 +222,24 @@ class CityScene extends Scene {
         this.running = state.running;
 
         // Create the new cars and set where the existing ones have to go
+        // const present = new Set<string>();
+        // for (const car of state.cars) {
+        //     present.add(car.id);
+
+        //     const target: Vec3 = V3.create(car.x, GROUND, this.sceneZ(car.z));
+
+        //     const existing = this.cars.get(car.id);
         const present = new Set<string>();
-        for (const car of state.cars) {
-            present.add(car.id);
+        const arrivals = state.arrivals ?? [];
+        this.arrivingCars = new Set(arrivals.map(car => car.id)); // mark the cars that are arriving in this step
 
-            const target: Vec3 = V3.create(car.x, GROUND, this.sceneZ(car.z));
-
+        for (const car of [...state.cars, ...arrivals]) {
             const existing = this.cars.get(car.id);
+            if (this.arrivingCars.has(car.id) && existing === undefined) continue; // skip adding arriving cars that are not already in the scene
+
+            present.add(car.id); // mark the car as present in the current state
+            const target: Vec3 = V3.create(car.x, GROUND, this.sceneZ(car.z)); // target position in the scene
+
             if (existing === undefined) {
                 // A new car appears directly in its cell
                 this.cars.set(car.id, {
@@ -277,7 +296,7 @@ class CityScene extends Scene {
         if (state === null) {
             // Stop asking, so the server is not flooded with failed requests
             this.running = false;
-            console.log('Could not get the next step. The simulation stopped.');
+            showSimulationStatus('The simulation has been stopped; Check Backend and reload the page.');
             return;
         }
 
@@ -385,16 +404,25 @@ class CityScene extends Scene {
     protected render(deltaTime: number): void {
         const { gl } = this;
 
-        // Ask for the next step of the simulation after the delay
-        if (this.running && !this.waiting) {
-            this.elapsed += deltaTime;
-            if (this.elapsed >= this.updateDelay) {
+        // // Ask for the next step of the simulation after the delay
+        // if (this.running && !this.waiting) {
+        //     this.elapsed += deltaTime;
+        //     if (this.elapsed >= this.updateDelay) {
+        //         this.requestStep();
+        //     }
+        // }
+
+        // // Move the cars smoothly from the previous cell to the new one
+        // const t = this.running ? Math.min(this.elapsed / this.updateDelay, 1) : 1;
+        if (!this.waiting) {
+            this.elapsed += deltaTime; // add the elapsed time since the last update
+            if (this.running && this.elapsed >= this.updateDelay) {
                 this.requestStep();
             }
         }
 
-        // Move the cars smoothly from the previous cell to the new one
-        const t = this.running ? Math.min(this.elapsed / this.updateDelay, 1) : 1;
+        const t = Math.min(this.elapsed / this.updateDelay, 1);
+
         for (const car of this.cars.values()) {
             car.pos[0] = car.from[0] + (car.to[0] - car.from[0]) * t;
             car.pos[1] = car.from[1] + (car.to[1] - car.from[1]) * t;
@@ -418,6 +446,11 @@ class CityScene extends Scene {
         }
         for (const car of this.cars.values()) {
             this.drawCar(car, t, viewProjectionMatrix);
+
+            if (this.arrivingCars.has(car.id) && t >= 1) {
+                this.cars.delete(car.id);
+                this.arrivingCars.delete(car.id);
+            } // remove the car from the scene once it has arrived at D and the animation is complete
         }
     }
 
@@ -458,6 +491,10 @@ async function main(): Promise<void> {
     const scene = new CityScene(gl, city, carModels, wheelModel, state);
     scene.setupUI();
     scene.draw(0);
+    showSimulationStatus('');
 }
 
-main();
+main().catch((error: unknown) => {
+    console.error(error);
+    showSimulationStatus('It was not possible to start the simulation. Check the console for details.');
+});
