@@ -1,4 +1,10 @@
 /*
+ * I used Claude Sonnet 5.5 (Anthropic) for assistance and guidance in writing this code.
+ * Claude helped with ideas, suggestions on how to implement the features, and drafts of the
+ * code, which I then reviewed, ran and tested myself (type check and browser tests) before
+ * adding it to the project. - Ariel Pulver (A01786822)
+ */
+/*
  * Functions to connect to the Flask server of the city simulation.
  * The server sends the map once, and then the state of the simulation
  * (cars and traffic lights) after every step.
