@@ -3,6 +3,10 @@ I used ChatGPT-6.2 Sol for assistance and guidance in writing this code. Mainly 
 on how to implement certain features, as well as explanations of certain concepts I didn't fully 
 understand. None of the code here was directly copied from ChatGPT-6.2 Sol nor was it directly generated 
 and inserted by the AI; I reviewed and validated whatever it gave me, prior to adding it myself.
+
+In this file we define the class that represents the city model, which is responsible for managing 
+the agents and their interactions with the ambient; the city. Adding methods that allow the agents to 
+move through the city, find routes, and interact with traffic lights and other agents.
 """
 
 from mesa import Model
@@ -10,7 +14,9 @@ from mesa.discrete_space import OrthogonalMooreGrid
 from .agent import *
 import json
 from pathlib import Path
-from collections import deque #BFS
+# from collections import deque #BFS
+from heapq import heappop, heappush # for A* search
+from itertools import count # for generating unique identifiers for the A* search nodes
 from uuid import uuid4 # generate unique identifiers for agents
 
 
@@ -198,41 +204,57 @@ class CityModel(Model):
         if not any(isinstance(agent, Destination) for agent in self.grid[destination].agents):
             return None  # discard if the destination is not a valid Destination agent
 
+        ## begginig of the A* search algorithm implementation
+        def heuristic_function(position):
+            x, y = position
+            return abs(goal_x - x) + abs(goal_y - y) # Manhattan distance heuristic
+
         start_state = (start, None)
-        queue = deque([start_state]) # initialize a queue for BFS with the starting position and no previous position
+        tie_breaker = count()
+        pending = [(heuristic_function(start), 0, next(tie_breaker), start_state)] # we define the pending list as a priority queue, where each element is a tuple
+        costs = {start_state: 0}
         parents = {start_state: None}
 
-        while queue:
-            state = queue.popleft()
+        while pending: # while there are still states to explore in the pending list,
+            _, distance, _, state = heappop(pending) # pop the state with the lowest priority (lowest estimated total cost) from the pending list
+            if distance != costs[state]:
+                continue
+
             position, previous_position = state
-
             if position == destination:
-                route = []
-                # build the route by backtracking from the destination to the start using the parents 
-                # dictionary
+                route = [] # reconstruct the route by backtracking from the destination to the start using the parents dictionary
                 while state is not None:
-                    route.append(state[0])
+                    route.append(state[0]) # add the current position to the route
                     state = parents[state]
-                return route[::-1] # return the route in the correct order from start to destination
+                return route[::-1] # return the route in the correct order (from start to destination)
 
-            # explore the possible next positions
+            # find all possible next positions
             options = self.turn_connections(position)
             options.extend(self.destination_connections(position))
             forward = self.forward_connection(position, previous_position)
             if forward is not None:
                 options.append(forward)
 
-            # step through each of the possible next positions and add them to the queue if they haven't 
-            # been visited yet
             for target in options:
                 next_state = (target, position)
-                if next_state not in parents:
-                    parents[next_state] = state
-                    queue.append(next_state)
+                next_distance = distance + 1
+                if next_distance >= costs.get(next_state, float("inf")):
+                    continue # if the next distance is greater than or equal to the cost of reaching the next state, skip it
+
+                costs[next_state] = next_distance
+                parents[next_state] = state
+                priority = next_distance + heuristic_function(target) # calculate the priority of the next state as the sum of the cost to reach it and the heuristic estimate to the destination
+                heappush(pending, (priority, next_distance, next(tie_breaker), next_state)) # send the next state to the pending list
 
         return None
 
     def step(self):
         """Advance the model by one step."""
         self.arrivals.clear() # each turn now clears the arrivals list, so that it can be populated with the new arrivals for the current step
-        self.agents.shuffle_do("step")
+
+        for light in self.traffic_lights:
+            light.step() # update the state of each traffic light
+
+        cars = self.agents_by_type.get(Car)
+        if cars is not None:
+            cars.shuffle_do("step") # shuffle the order of the cars BEFORE calling their step method to bring randomness
