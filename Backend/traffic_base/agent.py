@@ -3,6 +3,10 @@ I used ChatGPT-6.2 Sol for assistance and guidance in writing this code. Mainly 
 on how to implement certain features, as well as explanations of certain concepts I didn't fully 
 understand. None of the code here was directly copied from ChatGPT-6.2 Sol nor was it directly generated 
 and inserted by the AI; I reviewed and validated whatever it gave me, prior to adding it myself.
+
+Here in this file we define the agents that will be used in the city model. The agents are the cars, 
+traffic lights, destinations, obstacles and roads. We do so, alongside their respective methods that 
+allow them to interact with the city and the other agents.
 """
 
 from mesa.discrete_space import CellAgent, FixedAgent
@@ -33,9 +37,18 @@ class Car(CellAgent):
         if self.cell is None or self.route is None:
             return
 
-        if self.route_index + 1 < len(self.route):
-            next_position = self.route[self.route_index + 1]
-            self.cell = self.model.grid[next_position]
+        if self.route_index + 1 < len(self.route): # check if there is a next position in the route
+            next_position = self.route[self.route_index + 1] # get the next position in the route
+            next_cell = self.model.grid[next_position] # get the cell corresponding to the next position
+
+            if any(
+                isinstance(agent, Car) # check for car ahead in the next cell
+                or (isinstance(agent, Traffic_Light) and not agent.state) #check for red traffic light in the next cell
+                for agent in next_cell.agents
+            ):
+                return # if there is a traffic light in the next cell and it is red, the car won't move (MAIN TRAFFIC LIGHT RULE)
+
+            self.cell = next_cell
             self.route_index += 1
 
         if self.route_index == len(self.route) - 1 and any(

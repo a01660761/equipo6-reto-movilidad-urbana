@@ -57,7 +57,7 @@ const CAR_MODELS: CarModel[] = [
 const WHEEL_SIDE = 1.6875;
 const WHEEL_HEIGHT = 0.75;
 // The models are about 9 units long, and a cell of the city is 1 unit
-const MODEL_SCALE = 0.19;
+const MODEL_SCALE = 0.1;
 const WHEEL_RADIUS = 0.75 * MODEL_SCALE;
 // Name of the material of the paint, to give each car its own color
 const PAINT_MATERIAL = 'RedPaint';
