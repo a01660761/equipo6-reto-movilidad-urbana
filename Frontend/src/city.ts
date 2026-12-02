@@ -23,6 +23,7 @@ import { Scene } from '../libs/scene_multi_shader.js';
 import { type Color } from '../libs/color.ts';
 import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
+import { Light3D } from '../libs/light3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
 import { loadObj, type ObjPart } from '../libs/obj_loader.ts';
 import { mergeBoxes, type Box } from '../libs/static_batch.ts';
@@ -35,6 +36,8 @@ import vsFlatGLSL from '../assets/shaders/vs_flat.glsl?raw';
 import fsFlatGLSL from '../assets/shaders/fs_flat.glsl?raw';
 import vsInstancedGLSL from '../assets/shaders/vs_instanced.glsl?raw';
 import fsInstancedGLSL from '../assets/shaders/fs_instanced.glsl?raw';
+import vsStarsGLSL from '../assets/shaders/vs_stars.glsl?raw';
+import fsStarsGLSL from '../assets/shaders/fs_stars.glsl?raw';
 
 // Each direction has a slightly different tint, to check the orientation
 const ROAD_COLORS: Record<string, Color> = {
@@ -118,6 +121,22 @@ const PAINT_COLORS: Color[] = [
 // Height of the top of the road, where the cars drive
 const GROUND = 0.05;
 
+// Light of the city (Phong model): a low sun, like in the evening.
+// The position is relative to the center of the map. It is far away and low,
+// so the light comes from the side and the faces on the other side stay dark.
+const LIGHT_OFFSET: Vec3 = V3.create(60, 14, -40);
+// Cold and dark ambient light, and warm orange light of the sun
+const LIGHT_AMBIENT: Color = [0.22, 0.25, 0.38, 1];
+const LIGHT_DIFFUSE: Color = [1.00, 0.62, 0.32, 1];
+const LIGHT_SPECULAR: Color = [0.35, 0.25, 0.15, 1];
+// How small and sharp the bright spots are (a higher number is a smaller spot)
+const SHININESS = 24;
+// Color of the sky behind the city: dark, like space, with stars
+const SKY_COLOR: Color = [0.02, 0.02, 0.06, 1];
+// The stars are points far away from the city, all around it
+const STAR_COUNT = 500;
+const STAR_DISTANCE = 120;
+
 // A car of the simulation. In the scene, the front of the car is the +z direction.
 type Car = {
     id: string;
@@ -155,6 +174,7 @@ function showSimulationStatus(message: string): void {
 class CityScene extends Scene {
 
     camera: Camera3D;
+    light: Light3D;
     city: CityMap;
     // The lamps of the traffic lights, that change color
     cityObjects: Object3DProgram[] = [];
@@ -204,6 +224,7 @@ class CityScene extends Scene {
         super(gl, {
             flat: {vs: vsFlatGLSL, fs: fsFlatGLSL},
             instanced: {vs: vsInstancedGLSL, fs: fsInstancedGLSL},
+            stars: {vs: vsStarsGLSL, fs: fsStarsGLSL},
         });
 
         this.city = city;
@@ -217,6 +238,19 @@ class CityScene extends Scene {
             [0, 0, 10],
             [(city.width - 1) / 2, 0, (city.height - 1) / 2]);
         this.camera.setupControls();
+
+        // The low sun, to one side of the map
+        this.light = new Light3D(
+            0,                                                  // ID
+            [(city.width - 1) / 2 + LIGHT_OFFSET[0], LIGHT_OFFSET[1], (city.height - 1) / 2 + LIGHT_OFFSET[2]],
+            LIGHT_AMBIENT,
+            LIGHT_DIFFUSE,
+            LIGHT_SPECULAR);
+
+        // The stars of the sky
+        this.addObject('stars', 'stars', {
+            a_position: { numComponents: 3, data: this.createStars(city) },
+        }, [1, 1, 1, 1]);
 
         // Base shape for the lamps of the traffic lights
         this.addObject('cube', 'flat', cubeFaceColors(0.5), [1, 1, 1, 1]);
@@ -280,6 +314,38 @@ class CityScene extends Scene {
             }
         }
         return wheels;
+    }
+
+    // Random points on a big sphere around the center of the map. A simple
+    // formula makes the random numbers, so the stars are the same every time.
+    createStars(city: CityMap): Float32Array {
+        const stars = new Float32Array(3 * STAR_COUNT);
+        let seed = 12345;
+        const random = (): number => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed / 4294967296;
+        };
+
+        for (let i = 0; i < STAR_COUNT; i++) {
+            // A uniform direction on the sphere
+            const y = 2 * random() - 1;
+            const angle = 2 * Math.PI * random();
+            const ring = Math.sqrt(1 - y * y);
+            stars[3 * i] = (city.width - 1) / 2 + STAR_DISTANCE * ring * Math.cos(angle);
+            stars[3 * i + 1] = STAR_DISTANCE * y;
+            stars[3 * i + 2] = (city.height - 1) / 2 + STAR_DISTANCE * ring * Math.sin(angle);
+        }
+        return stars;
+    }
+
+    // Draws the stars as points
+    drawStars(viewProjectionMatrix: Mat4): void {
+        const { gl } = this;
+        const object = this.getObject('stars');
+        gl.useProgram(object.programInfo.program);
+        twgl.setUniforms(object.programInfo, { u_viewProjection: viewProjectionMatrix });
+        gl.bindVertexArray(object.vao);
+        twgl.drawBufferInfo(gl, object.bufferInfo, gl.POINTS);
     }
 
     // The server sends z counting from the bottom of the map file.
@@ -556,6 +622,7 @@ class CityScene extends Scene {
         const normalMat = M4.transpose(M4.inverse(transforms));
 
         const uniforms = {
+            u_world: transforms,
             u_worldViewProjection: wvpMat,
             u_worldInverseTransform: normalMat,
             u_color: color,
@@ -685,15 +752,15 @@ class CityScene extends Scene {
         gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
 
         // Ask for the next step of the simulation after the delay
-        if (this.running && !this.waiting) {
+        if (!this.waiting) {
             this.elapsed += deltaTime;
-            if (this.elapsed >= this.updateDelay) {
+            if (this.running && this.elapsed >= this.updateDelay) {
                 this.requestStep();
             }
         }
 
-        // Move the cars smoothly from the previous cell to the new one
-        const t = this.running ? Math.min(this.elapsed / this.updateDelay, 1) : 1;
+        const t = Math.min(this.elapsed / this.updateDelay, 1);
+
         for (const car of this.cars.values()) {
             car.pos[0] = car.from[0] + (car.to[0] - car.from[0]) * t;
             car.pos[1] = car.from[1] + (car.to[1] - car.from[1]) * t;
@@ -701,7 +768,7 @@ class CityScene extends Scene {
         }
 
         // Clear the canvas
-        gl.clearColor(0.10, 0.10, 0.12, 1);
+        gl.clearColor(SKY_COLOR[0], SKY_COLOR[1], SKY_COLOR[2], SKY_COLOR[3]);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
         // Tell webgl to cull faces
@@ -711,6 +778,22 @@ class CityScene extends Scene {
         // Check for camera keys and update the camera position
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
+
+        // The light and the camera position are the same for all the shapes
+        const lightUniforms = {
+            u_lightWorldPosition: this.light.posArray,
+            u_viewWorldPosition: this.camera.posArray,
+            u_ambientLight: this.light.ambient,
+            u_diffuseLight: this.light.diffuse,
+            u_specularLight: this.light.specular,
+            u_shininess: SHININESS,
+        };
+        for (const program of this.programs.values()) {
+            gl.useProgram(program.program);
+            twgl.setUniforms(program, lightUniforms);
+        }
+
+        this.drawStars(viewProjectionMatrix);
 
         // The map is already in its place, so it needs no transformation
         for (const shape of this.staticShapes) {
