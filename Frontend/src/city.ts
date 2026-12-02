@@ -36,11 +36,12 @@ import fsFlatGLSL from '../assets/shaders/fs_flat.glsl?raw';
 import vsInstancedGLSL from '../assets/shaders/vs_instanced.glsl?raw';
 import fsInstancedGLSL from '../assets/shaders/fs_instanced.glsl?raw';
 
+// Each direction has a slightly different tint, to check the orientation
 const ROAD_COLORS: Record<string, Color> = {
-    Right: [0.30, 0.30, 0.32, 1],
-    Left: [0.30, 0.30, 0.32, 1],
-    Up: [0.30, 0.30, 0.32, 1],
-    Down: [0.30, 0.30, 0.32, 1],
+    Right: [0.28, 0.30, 0.38, 1],
+    Left: [0.38, 0.30, 0.28, 1],
+    Up: [0.28, 0.38, 0.30, 1],
+    Down: [0.38, 0.36, 0.26, 1],
 };
 const ROAD_DEFAULT: Color = [0.30, 0.30, 0.30, 1];
 // Three kinds of buildings, every kind with three colors to choose from
@@ -63,7 +64,6 @@ const ROOF_COLOR: Color = [0.45, 0.22, 0.18, 1];
 const DESTINATION_COLOR: Color = [0.20, 0.50, 0.90, 1];
 const POST_COLOR: Color = [0.20, 0.20, 0.20, 1];
 const LAMP_COLOR: Color = [0.95, 0.80, 0.10, 1];
-
 // The box of the traffic light is black, only its top face has the light
 const HOUSING_COLOR: Color = [0.04, 0.04, 0.04, 1];
 const GREEN: Color = [0.10, 0.80, 0.20, 1];
@@ -144,6 +144,14 @@ type Wheel = {
     rollSign: number;
 };
 
+// Shows a message of the state of the simulation in the page (if the page has the place for it)
+function showSimulationStatus(message: string): void {
+    const status = document.querySelector('#simulation-status');
+    if (status) {
+        status.textContent = message;
+    }
+}
+
 class CityScene extends Scene {
 
     camera: Camera3D;
@@ -159,6 +167,8 @@ class CityScene extends Scene {
     staticShapes: { name: string, color: Color }[] = [];
     // The cars in the scene, by id
     cars: Map<string, Car> = new Map();
+    // The cars that arrive at their destination in the current step (they are removed after the animation)
+    arrivingCars: Set<string> = new Set();
     // Number of cars created, to choose the model and the color of the next one
     carCount: number = 0;
     // Parts of the body of each model of car, and of the wheel
@@ -445,17 +455,27 @@ class CityScene extends Scene {
         // With the test of many cars the fake cars keep moving
         this.running = state.running || this.stress !== null;
 
-        // The cars of the server, and the fake ones for the test
-        const cars = this.stress === null ? state.cars : state.cars.concat(this.stress.advance());
+        // The cars that arrive in this step still move to their destination before they disappear
+        const arrivals = state.arrivals ?? [];
+        this.arrivingCars = new Set(arrivals.map(car => car.id));
+
+        // The cars of the server, the arriving ones, and the fake ones for the test
+        const fakeCars = this.stress === null ? [] : this.stress.advance();
+        const cars = [...state.cars, ...fakeCars, ...arrivals];
 
         // Create the new cars and set where the existing ones have to go
         const present = new Set<string>();
         for (const car of cars) {
+            const existing = this.cars.get(car.id);
+            // A car that arrives and is not in the scene yet is not shown
+            if (this.arrivingCars.has(car.id) && existing === undefined) {
+                continue;
+            }
+
             present.add(car.id);
 
             const target: Vec3 = V3.create(car.x, GROUND, this.sceneZ(car.z));
 
-            const existing = this.cars.get(car.id);
             if (existing === undefined) {
                 // A new car appears directly in its cell
                 this.cars.set(car.id, {
@@ -512,7 +532,7 @@ class CityScene extends Scene {
         if (state === null) {
             // Stop asking, so the server is not flooded with failed requests
             this.running = false;
-            console.log('Could not get the next step. The simulation stopped.');
+            showSimulationStatus('The simulation has been stopped; Check Backend and reload the page.');
             return;
         }
 
@@ -701,6 +721,14 @@ class CityScene extends Scene {
         }
         this.drawCars(t, viewProjectionMatrix);
 
+        // Remove the cars that arrived at their destination, once their animation is complete
+        if (t >= 1) {
+            for (const id of this.arrivingCars) {
+                this.cars.delete(id);
+            }
+            this.arrivingCars.clear();
+        }
+
         this.countFrames(deltaTime);
     }
 
@@ -744,6 +772,10 @@ async function main(): Promise<void> {
     const scene = new CityScene(gl, city, carModels, wheelModel, state, stressCount);
     scene.setupUI();
     scene.draw(0);
+    showSimulationStatus('');
 }
 
-main();
+main().catch((error: unknown) => {
+    console.error(error);
+    showSimulationStatus('It was not possible to start the simulation. Check the console for details.');
+});

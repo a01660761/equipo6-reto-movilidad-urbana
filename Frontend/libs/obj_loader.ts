@@ -2,10 +2,8 @@
  * I used Claude Sonnet 5.5 (Anthropic) for assistance and guidance in writing this code.
  * Claude helped with ideas, suggestions on how to implement the features, and drafts of the
  * code, which I then reviewed, ran and tested myself (type check and browser tests) before
- * adding it to the project.
+ * adding it to the project. - Ariel Pulver (A01786822)
  */
-
-
 /*
  * Loader for OBJ files with their MTL file. The model is split in one part
  * for each material, so every part can be drawn with its own color.
