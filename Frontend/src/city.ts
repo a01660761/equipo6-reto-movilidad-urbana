@@ -2,9 +2,8 @@
  * I used Claude Sonnet 5.5 (Anthropic) for assistance and guidance in writing this code.
  * Claude helped with ideas, suggestions on how to implement the features, and drafts of the
  * code, which I then reviewed, ran and tested myself (type check and browser tests) before
- * adding it to the project.
+ * adding it to the project. - Ariel Pulver (A01786822)
  */
-
 
 /*
  * Scene of the city: draws the map (roads, obstacles, destinations and
@@ -37,18 +36,36 @@ import fsFlatGLSL from '../assets/shaders/fs_flat.glsl?raw';
 import vsInstancedGLSL from '../assets/shaders/vs_instanced.glsl?raw';
 import fsInstancedGLSL from '../assets/shaders/fs_instanced.glsl?raw';
 
-// Each direction has a slightly different tint, to check the orientation
 const ROAD_COLORS: Record<string, Color> = {
-    Right: [0.28, 0.30, 0.38, 1],
-    Left: [0.38, 0.30, 0.28, 1],
-    Up: [0.28, 0.38, 0.30, 1],
-    Down: [0.38, 0.36, 0.26, 1],
+    Right: [0.30, 0.30, 0.32, 1],
+    Left: [0.30, 0.30, 0.32, 1],
+    Up: [0.30, 0.30, 0.32, 1],
+    Down: [0.30, 0.30, 0.32, 1],
 };
 const ROAD_DEFAULT: Color = [0.30, 0.30, 0.30, 1];
-const OBSTACLE_COLOR: Color = [0.55, 0.50, 0.45, 1];
+// Three kinds of buildings, every kind with three colors to choose from
+const HOUSE_COLORS: Color[] = [
+    [0.78, 0.70, 0.55, 1],
+    [0.70, 0.55, 0.45, 1],
+    [0.85, 0.80, 0.65, 1],
+];
+const TOWER_COLORS: Color[] = [
+    [0.42, 0.48, 0.58, 1],
+    [0.35, 0.55, 0.62, 1],
+    [0.55, 0.58, 0.62, 1],
+];
+const STEPPED_COLORS: Color[] = [
+    [0.62, 0.40, 0.33, 1],
+    [0.70, 0.35, 0.30, 1],
+    [0.60, 0.45, 0.30, 1],
+];
+const ROOF_COLOR: Color = [0.45, 0.22, 0.18, 1];
 const DESTINATION_COLOR: Color = [0.20, 0.50, 0.90, 1];
 const POST_COLOR: Color = [0.20, 0.20, 0.20, 1];
 const LAMP_COLOR: Color = [0.95, 0.80, 0.10, 1];
+
+// The box of the traffic light is black, only its top face has the light
+const HOUSING_COLOR: Color = [0.04, 0.04, 0.04, 1];
 const GREEN: Color = [0.10, 0.80, 0.20, 1];
 const RED: Color = [0.90, 0.15, 0.10, 1];
 
@@ -56,6 +73,17 @@ const RED: Color = [0.90, 0.15, 0.10, 1];
 // 65535 vertices, the limit of the indices
 const MAX_BOXES = 2500;
 const IDENTITY: Mat4 = M4.identity();
+
+// Lines painted on the roads: white and dashed between two lanes that go
+// the same way, double yellow between two lanes that go opposite ways
+const LINE_WHITE: Color = [0.92, 0.92, 0.92, 1];
+const LINE_YELLOW: Color = [0.95, 0.80, 0.10, 1];
+// The lines are thin boxes on top of the road (the top of the road is at 0.05)
+const LINE_Y = 0.055;
+const LINE_HEIGHT = 0.01;
+const DASH_LENGTH = 0.5;
+const DASH_WIDTH = 0.06;
+const YELLOW_WIDTH = 0.035;
 
 // Models of the cars (the files are in public/models). In the model files the
 // front of the car is the +x direction, the wheels are centered in x = front
@@ -124,6 +152,8 @@ class CityScene extends Scene {
     cityObjects: Object3DProgram[] = [];
     // The lamp of each traffic light, by id (to change its color)
     lamps: Map<string, Object3DProgram> = new Map();
+    // The road cells by position, to paint the lines between lanes
+    roads: Map<string, MapCell> = new Map();
     // The static boxes of the map, grouped by color, and the shapes made from them
     staticBoxes: Map<string, { color: Color, boxes: Box[] }> = new Map();
     staticShapes: { name: string, color: Color }[] = [];
@@ -189,6 +219,11 @@ class CityScene extends Scene {
         });
 
         // The map is merged in a few shapes
+        for (const cell of city.cells) {
+            if (cell.type === 'road') {
+                this.roads.set(`${cell.x}_${cell.z}`, cell);
+            }
+        }
         for (const cell of city.cells) {
             this.buildCell(cell);
         }
@@ -283,6 +318,98 @@ class CityScene extends Scene {
         }
     }
 
+    // Paints the line between a road cell and the next lane beside it.
+    // Cells that go left or right have the next lane in z, and cells that go
+    // up or down have it in x. Every pair of lanes is checked only once.
+    buildMarkings(cell: MapCell, x: number, z: number): void {
+        const horizontal = cell.dir === 'Left' || cell.dir === 'Right';
+        const vertical = cell.dir === 'Up' || cell.dir === 'Down';
+        if (!horizontal && !vertical) {
+            return;
+        }
+
+        const next = horizontal
+            ? this.roads.get(`${cell.x}_${cell.z + 1}`)
+            : this.roads.get(`${cell.x + 1}_${cell.z}`);
+        if (next === undefined) {
+            return;
+        }
+        // A corner or a crossing has no line
+        const nextHorizontal = next.dir === 'Left' || next.dir === 'Right';
+        const nextVertical = next.dir === 'Up' || next.dir === 'Down';
+        if ((horizontal && !nextHorizontal) || (vertical && !nextVertical)) {
+            return;
+        }
+
+        // The line is in the edge between the two cells
+        const lineX = horizontal ? x : x + 0.5;
+        const lineZ = horizontal ? z - 0.5 : z;
+
+        if (next.dir === cell.dir) {
+            // Same way: one short white dash in the middle of the cell
+            if (horizontal) {
+                this.addBox(LINE_WHITE, lineX, LINE_Y, lineZ, DASH_LENGTH, LINE_HEIGHT, DASH_WIDTH);
+            } else {
+                this.addBox(LINE_WHITE, lineX, LINE_Y, lineZ, DASH_WIDTH, LINE_HEIGHT, DASH_LENGTH);
+            }
+        } else {
+            // Opposite ways: two yellow lines along the whole cell
+            for (const side of [-1, 1]) {
+                if (horizontal) {
+                    this.addBox(LINE_YELLOW, lineX, LINE_Y, lineZ + side * YELLOW_WIDTH, 1, LINE_HEIGHT, YELLOW_WIDTH);
+                } else {
+                    this.addBox(LINE_YELLOW, lineX + side * YELLOW_WIDTH, LINE_Y, lineZ, YELLOW_WIDTH, LINE_HEIGHT, 1);
+                }
+            }
+        }
+    }
+
+    // Makes a color lighter, for the upper levels of a building
+    lighter(color: Color, amount: number): Color {
+        return [
+            Math.min(color[0] * amount, 1),
+            Math.min(color[1] * amount, 1),
+            Math.min(color[2] * amount, 1),
+            color[3],
+        ];
+    }
+
+    // Builds one of three kinds of buildings: a house with a roof, a tall
+    // tower, or a building with three levels. The kind, the size and the color
+    // depend only on the position in the map, so every building is always
+    // the same one and the kinds are mixed in different places.
+    buildBuilding(cellX: number, cellZ: number, x: number, z: number): void {
+        // Mix the position to get a number, and take different parts of it
+        let hash = Math.imul(cellX, 73856093) ^ Math.imul(cellZ, 19349663);
+        hash = Math.imul(hash ^ (hash >>> 15), 2246822519);
+        hash = (hash ^ (hash >>> 13)) >>> 0;
+
+        const kind = hash % 3;
+        const colorNumber = (hash >>> 4) % 3;
+        const sizeNumber = (hash >>> 8) % 4;       // 0, 1, 2 or 3
+        const widthNumber = (hash >>> 12) % 3;     // 0, 1 or 2
+
+        if (kind === 0) {
+            // House: a low block with a small roof on top
+            const height = 0.5 + sizeNumber * 0.1;
+            this.addBox(HOUSE_COLORS[colorNumber], x, height / 2 - 0.05, z, 0.9, height, 0.9);
+            this.addBox(ROOF_COLOR, x, height - 0.05 + 0.1, z, 0.7, 0.2, 0.7);
+
+        } else if (kind === 1) {
+            // Tower: tall and narrow, the height and the width change
+            const height = 1.2 + sizeNumber * 0.3;
+            const width = 0.6 + widthNumber * 0.1;
+            this.addBox(TOWER_COLORS[colorNumber], x, height / 2 - 0.05, z, width, height, width);
+
+        } else {
+            // Three levels, every one smaller and lighter than the one below
+            const base = STEPPED_COLORS[colorNumber];
+            this.addBox(base, x, 0.25, z, 0.9, 0.6, 0.9);
+            this.addBox(this.lighter(base, 1.15), x, 0.8, z, 0.65, 0.5, 0.65);
+            this.addBox(this.lighter(base, 1.3), x, 1.25, z, 0.4, 0.4 + sizeNumber * 0.1, 0.4);
+        }
+    }
+
     buildCell(cell: MapCell): void {
         const x = cell.x;
         const z = this.sceneZ(cell.z);
@@ -291,18 +418,22 @@ class CityScene extends Scene {
         if (cell.type === 'road') {
             const color = ROAD_COLORS[cell.dir ?? ''] ?? ROAD_DEFAULT;
             this.addBox(color, x, 0, z, 1, 0.1, 1);
+            this.buildMarkings(cell, x, z);
 
         } else if (cell.type === 'obstacle') {
-            this.addBox(OBSTACLE_COLOR, x, 0.35, z, 0.9, 0.8, 0.9);
+            this.buildBuilding(cell.x, cell.z, x, z);
 
         } else if (cell.type === 'destination') {
             this.addBox(DESTINATION_COLOR, x, 0, z, 1, 0.1, 1);
 
         } else if (cell.type === 'trafficLight') {
-            // Road below, a post and the lamp on top (only the lamp changes)
+            // Road below, a post and the box of the light on top (only its top face changes)
             this.addBox(ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
             this.addBox(POST_COLOR, x, 0.6, z, 0.2, 1.2, 0.2);
-            const lamp = this.place(`lamp_${name}`, LAMP_COLOR, x, 1.4, z, 0.5, 0.4, 0.5);
+            // The black box (the top of it is at 1.6), and a thin face on top
+            // of it that is the light: it changes to green or red
+            this.addBox(HOUSING_COLOR, x, 1.4, z, 0.5, 0.4, 0.5);
+            const lamp = this.place(`lamp_${name}`, LAMP_COLOR, x, 1.61, z, 0.4, 0.02, 0.4);
             this.lamps.set(cell.id ?? name, lamp);
         }
     }
