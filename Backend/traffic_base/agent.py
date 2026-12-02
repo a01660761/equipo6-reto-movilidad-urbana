@@ -41,8 +41,10 @@ class Car(CellAgent):
         if self.route_index == len(self.route) - 1 and any(
             isinstance(agent, Destination) for agent in self.cell.agents
         ): # check if the car has reached its destination
-            self.remove() # remove the car from the simulation (now that cell references a None object - the car is effectively removed from the simulation)
+            arrival = (self.unique_id, self.cell.coordinate) # store the arrival information as a tuple of the car's unique ID and its current coordinate
+            self.remove()
             self.model.completed_trips += 1
+            self.model.arrivals.append(arrival) # add the arrival information to the model's arrivals list, so that it can be used for animation purposes
 
 class Traffic_Light(FixedAgent):
     """

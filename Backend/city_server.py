@@ -113,6 +113,10 @@ def city_state(model):
         "cars": cars,
         "trafficLights": lights,
         "completedTrips": model.completed_trips,
+        "arrivals": [
+            {"id": str(car_id), "x": x, "z": z}
+            for car_id, (x, z) in model.arrivals
+        ]
     }
 
 # now this route mainly works while considering if there's a lock on the model, 

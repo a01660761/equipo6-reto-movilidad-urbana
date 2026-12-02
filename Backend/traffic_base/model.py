@@ -46,6 +46,7 @@ class CityModel(Model):
         # note: .hex is a Property not a Method
         self.run_id = uuid4().hex # when /init is called, a new run_id is generated to uniquely identify the simulation run
         self.completed_trips = 0
+        self.arrivals: list[tuple[int, tuple[int, int]]] = [] # important for the animation of the final step of each agent's trip, to show them arriving at their destination
         self.traffic_lights = []
 
         # Load the map file. The map file is a text file where each character represents an agent.
@@ -233,4 +234,5 @@ class CityModel(Model):
 
     def step(self):
         """Advance the model by one step."""
+        self.arrivals.clear() # each turn now clears the arrivals list, so that it can be populated with the new arrivals for the current step
         self.agents.shuffle_do("step")
