@@ -1,4 +1,10 @@
 /*
+ * I used Claude Sonnet 5.5 (Anthropic) for assistance and guidance in writing this code.
+ * Claude helped with ideas, suggestions on how to implement the features, and drafts of the
+ * code, which I then reviewed, ran and tested myself (type check and browser tests) before
+ * adding it to the project. - Ariel Pulver (A01786822)
+ */
+/*
  * Scene of the city: draws the map (roads, obstacles, destinations and
  * traffic lights) and the cars, using the 8-bit models of the cars.
  * The map and the state of the simulation come from the Flask server.
