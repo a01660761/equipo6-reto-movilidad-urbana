@@ -8,6 +8,7 @@
  * Loader for OBJ files with their MTL file. The model is split in one part
  * for each material, so every part can be drawn with its own color.
  * Only triangles (or polygons that can be cut in triangles) are supported.
+ * The vertices that have the same position and normal are shared, using indices.
  */
 
 import * as twgl from 'twgl-base.js';
@@ -52,8 +53,14 @@ async function loadObj(url: string): Promise<ObjPart[]> {
     const normals: number[][] = [];
     let colors = new Map<string, Color>();
 
-    // Vertex data of each material, in the order they appear
-    type Group = { positions: number[], normals: number[] };
+    // Vertex data of each material, in the order they appear.
+    // The lookup finds a vertex that was already added (same position and normal).
+    type Group = {
+        positions: number[],
+        normals: number[],
+        indices: number[],
+        lookup: Map<string, number>,
+    };
     const groups = new Map<string, Group>();
     let group: Group | undefined = undefined;
 
@@ -72,7 +79,7 @@ async function loadObj(url: string): Promise<ObjPart[]> {
         } else if (words[0] === 'usemtl') {
             group = groups.get(words[1]);
             if (group === undefined) {
-                group = { positions: [], normals: [] };
+                group = { positions: [], normals: [], indices: [], lookup: new Map() };
                 groups.set(words[1], group);
             }
 
@@ -81,8 +88,15 @@ async function loadObj(url: string): Promise<ObjPart[]> {
             for (let i = 2; i < words.length - 1; i++) {
                 for (const corner of [words[1], words[i], words[i + 1]]) {
                     const index = corner.split('/');
-                    group.positions.push(...positions[Number(index[0]) - 1]);
-                    group.normals.push(...normals[Number(index[2]) - 1]);
+                    const key = index[0] + '/' + index[2];
+                    let found = group.lookup.get(key);
+                    if (found === undefined) {
+                        found = group.positions.length / 3;
+                        group.positions.push(...positions[Number(index[0]) - 1]);
+                        group.normals.push(...normals[Number(index[2]) - 1]);
+                        group.lookup.set(key, found);
+                    }
+                    group.indices.push(found);
                 }
             }
         }
@@ -90,14 +104,13 @@ async function loadObj(url: string): Promise<ObjPart[]> {
 
     const parts: ObjPart[] = [];
     for (const [material, data] of groups) {
-        const count = data.positions.length / 3;
         parts.push({
             material: material,
             color: colors.get(material) ?? [0.8, 0.8, 0.8, 1],
             arrays: {
                 a_position: { numComponents: 3, data: data.positions },
                 a_normal: { numComponents: 3, data: data.normals },
-                indices: { numComponents: 3, data: Array.from({ length: count }, (_, i) => i) },
+                indices: { numComponents: 3, data: data.indices },
             },
         });
     }
