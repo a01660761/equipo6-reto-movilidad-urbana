@@ -123,18 +123,42 @@ const PAINT_COLORS: Color[] = [
 // Height of the top of the road, where the cars drive
 const GROUND = 0.05;
 
-// Light of the city (Phong model): a low sun, like in the evening.
-// The position is relative to the center of the map. It is far away and low,
-// so the light comes from the side and the faces on the other side stay dark.
-const LIGHT_OFFSET: Vec3 = V3.create(60, 14, -40);
-// Cold and dark ambient light, and warm orange light of the sun
-const LIGHT_AMBIENT: Color = [0.22, 0.25, 0.38, 1];
-const LIGHT_DIFFUSE: Color = [1.00, 0.62, 0.32, 1];
-const LIGHT_SPECULAR: Color = [0.35, 0.25, 0.15, 1];
-// How small and sharp the bright spots are (a higher number is a smaller spot)
-const SHININESS = 24;
-// Color of the sky behind the city: dark, like space, with stars
-const SKY_COLOR: Color = [0.02, 0.02, 0.06, 1];
+// Light of the city (Phong model), the sky and the stars: there are two
+// ambiences, night and day. The position of the light is relative to the
+// center of the map, so it works with any size of map.
+type Ambience = {
+    lightOffset: Vec3;
+    ambient: Color;
+    diffuse: Color;
+    specular: Color;
+    // How small and sharp the bright spots are (a higher number is a smaller spot)
+    shininess: number;
+    // Color of the sky behind the city, and if it has stars
+    sky: Color;
+    stars: boolean;
+};
+// Night: a low sun to one side, cold and dark ambient light, dark sky with stars
+const NIGHT: Ambience = {
+    lightOffset: V3.create(65.3, 22.6, 82),
+    ambient: [0.149, 0.161, 0.231, 1],
+    diffuse: [0.969, 0.816, 0.690, 1],
+    specular: [0.082, 0.090, 0.176, 1],
+    shininess: 24,
+    sky: [0.02, 0.02, 0.06, 1],
+    stars: true,
+};
+// Day: the sun is high and white, with a blue sky. These numbers are a first
+// try, to be adjusted with the panel of the page.
+const DAY: Ambience = {
+    lightOffset: V3.create(20, 60, -20),
+    ambient: [0.45, 0.50, 0.60, 1],
+    diffuse: [1.00, 0.96, 0.88, 1],
+    specular: [0.40, 0.40, 0.40, 1],
+    shininess: 24,
+    sky: [0.45, 0.70, 0.95, 1],
+    stars: false,
+};
+const AMBIENCES: Record<string, Ambience> = { night: NIGHT, day: DAY };
 // The stars are points far away from the city, all around it
 const STAR_COUNT = 500;
 const STAR_DISTANCE = 120;
@@ -176,13 +200,16 @@ class CityScene extends Scene {
 
     // Values that can be changed with the panel of the page
     settings = {
-        shininess: SHININESS,
+        ambience: 'night',
+        shininess: NIGHT.shininess,
         pointRadius: POINT_LIGHT_RADIUS,
         pointIntensity: POINT_LIGHT_INTENSITY,
     };
 
     camera: Camera3D;
     light: Light3D;
+    // The ambience that is shown now (night or day)
+    ambience: Ambience = NIGHT;
     city: CityMap;
     // The lamp of each traffic light, by id (to change its color)
     lamps: Map<string, Object3DProgram> = new Map();
@@ -250,13 +277,9 @@ class CityScene extends Scene {
             [centerX, 0, centerZ]);
         this.camera.setupControls();
 
-        // The low sun, to one side of the map
-        this.light = new Light3D(
-            0,                                          // ID
-            [centerX + LIGHT_OFFSET[0], LIGHT_OFFSET[1], centerZ + LIGHT_OFFSET[2]],
-            LIGHT_AMBIENT,
-            LIGHT_DIFFUSE,
-            LIGHT_SPECULAR);
+        // The light of the city, with the values of the night
+        this.light = new Light3D(0, [0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]);
+        this.applyAmbience(NIGHT);
 
         // The stars of the sky
         this.addObject('stars', 'stars', {
@@ -326,6 +349,21 @@ class CityScene extends Scene {
             }
         }
         return wheels;
+    }
+
+    // Sets the light, the sky and the stars of an ambience. The numbers are
+    // copied, so changing them in the panel does not change the ambience.
+    applyAmbience(ambience: Ambience): void {
+        this.ambience = ambience;
+        this.light.position.x = (this.city.width - 1) / 2 + ambience.lightOffset[0];
+        this.light.position.y = ambience.lightOffset[1];
+        this.light.position.z = (this.city.height - 1) / 2 + ambience.lightOffset[2];
+        for (let i = 0; i < 4; i++) {
+            this.light.ambient[i] = ambience.ambient[i];
+            this.light.diffuse[i] = ambience.diffuse[i];
+            this.light.specular[i] = ambience.specular[i];
+        }
+        this.settings.shininess = ambience.shininess;
     }
 
     // Random points on a big sphere around the center of the map. A simple
@@ -737,7 +775,8 @@ class CityScene extends Scene {
         }
 
         // Clear the canvas
-        gl.clearColor(SKY_COLOR[0], SKY_COLOR[1], SKY_COLOR[2], SKY_COLOR[3]);
+        const sky = this.ambience.sky;
+        gl.clearColor(sky[0], sky[1], sky[2], sky[3]);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
         // Tell webgl to cull faces
@@ -786,7 +825,9 @@ class CityScene extends Scene {
             twgl.setUniforms(program, lightUniforms);
         }
 
-        this.drawStars(viewProjectionMatrix);
+        if (this.ambience.stars) {
+            this.drawStars(viewProjectionMatrix);
+        }
 
         // The map is already in its place, so it needs no transformation
         for (const shape of this.staticShapes) {
@@ -817,11 +858,18 @@ class CityScene extends Scene {
     setupUI(): void {
         const gui = new GUI();
 
+        // Choose the night or the day, and show its values in the panel
+        gui.add(this.settings, 'ambience', Object.keys(AMBIENCES))
+            .onChange((name: string) => {
+                this.applyAmbience(AMBIENCES[name]);
+                gui.controllersRecursive().forEach(controller => controller.updateDisplay());
+            });
+
         // Settings for the light of the sun
         const lightFolder = gui.addFolder('Light:');
-        lightFolder.add(this.light.position, 'x', -100, 100).decimals(2);
+        lightFolder.add(this.light.position, 'x', -150, 150).decimals(2);
         lightFolder.add(this.light.position, 'y', 0, 100).decimals(2);
-        lightFolder.add(this.light.position, 'z', -100, 100).decimals(2);
+        lightFolder.add(this.light.position, 'z', -150, 150).decimals(2);
         lightFolder.addColor(this.light, 'ambient');
         lightFolder.addColor(this.light, 'diffuse');
         lightFolder.addColor(this.light, 'specular');
