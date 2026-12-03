@@ -37,8 +37,11 @@ class CityModel(Model):
         "Down": (0, -1),
     } # defines the offsets for each direction in the grid, used for moving agents in the simulation
 
-    def __init__(self, N, seed=42, *, map_name="2026_base.txt", periodic_spawn = False):
+    def __init__(self, N, seed=42, *, map_name="2026_base.txt", periodic_spawn = False, spawn_interval = 10): # SPAWN INTERVAL
 
+        if not isinstance(spawn_interval, int) or spawn_interval < 1:
+            raise ValueError("spawn_interval must be a positive integer.")
+        
         super().__init__(seed=seed)
 
         # Load the map dictionary. The dictionary maps the characters in the map file to the corresponding agent.
@@ -49,9 +52,11 @@ class CityModel(Model):
 
         self.num_agents = N
         self.periodic_spawn = periodic_spawn
+        self.spawn_interval = spawn_interval # interval at which new cars are spawned in the simulation, if periodic_spawn is set to True
         self.map_name = map_name
         # note: .hex is a Property not a Method
         self.run_id = uuid4().hex # when /init is called, a new run_id is generated to uniquely identify the simulation run
+        self.generated_cars = 0
         self.completed_trips = 0
         self.arrivals: list[tuple[int, tuple[int, int]]] = [] # important for the animation of the final step of each agent's trip, to show them arriving at their destination
         self.traffic_lights = []
@@ -254,13 +259,17 @@ class CityModel(Model):
 
         return None
 
-    def spawn_car(self):
-        """Create ONE car at a free entry with a reachable destination."""
+    def spawn_car(self, entry=None):
+        """Create one car at a free entry with a reachable destination."""
+        if entry is not None and entry not in self.entry_candidates:
+            return None
+
+        candidates = self.entry_candidates if entry is None else (entry,) # if no specific entry is provided, use all entry candidates; otherwise use the specified entry
         entries = [
             position
-            for position in self.entry_candidates
+            for position in candidates
             if not any(isinstance(agent, Car) for agent in self.grid[position].agents)
-        ] # filter the entry candidates to only include those that do not already have a Car agent in them
+        ] # filter the entries to only include those that are not occupied by a Car agent
 
         destinations = [
             agent.cell.coordinate
@@ -290,6 +299,11 @@ class CityModel(Model):
         if cars is not None:
             cars.shuffle_do("step") # shuffle the order of the cars BEFORE calling their step method to bring randomness
 
-        if self.periodic_spawn and self.steps % 10 == 0: # counter for spawning cars every 10 steps
-            if self.spawn_car() is None:
-                self.running = False # if no valid entry and destination can be found for a new car, stop the simulation
+        if self.periodic_spawn and self.steps % self.spawn_interval == 0: # if periodic spawning is enabled and the current step is a multiple of the spawn interval
+            spawned = 0
+            for entry in self.entry_candidates:
+                if self.spawn_car(entry) is not None:
+                    spawned += 1
+
+            if spawned == 0:
+                self.running = False # if no cars were spawned, stop the simulation

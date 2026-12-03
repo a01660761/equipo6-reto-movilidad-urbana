@@ -33,6 +33,7 @@ class Car(CellAgent):
         self.route = path if route is not None else None # specify the route as a list of coordinates, if provided; otherwise, set it to None
         self.route_index = 0
         self.blocked_turns = 0
+        self.model.generated_cars += 1
 
     def try_detour(self):
         previous = self.route[self.route_index - 1] if self.route_index > 0 else None # get the previous position in the route, if it exists

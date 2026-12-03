@@ -112,6 +112,8 @@ def city_state(model):
         "running": model.running,
         "cars": cars,
         "trafficLights": lights,
+        "generatedCars": model.generated_cars,
+        "activeCars": len(cars), # number of cars that are currently in the grid, which is the same as the length of the cars list
         "completedTrips": model.completed_trips,
         "arrivals": [
             {"id": str(car_id), "x": x, "z": z}
@@ -146,14 +148,16 @@ def reset_city():
 
 
     # test with a shared route for multiple cars, to test the traffic light rules
-    model = CityModel(2, map_name="2026_base.txt", periodic_spawn = True)
-    merge_cell, goal = (1, 1), (32, 10)
-    shared_route = model.find_route(merge_cell, goal)
-    if shared_route is None:
-        return jsonify({"error": "Demo route is unreachable."}), 500
+    # model = CityModel(2, map_name="2026_base.txt", periodic_spawn = True)
+    # merge_cell, goal = (1, 1), (32, 10)
+    # shared_route = model.find_route(merge_cell, goal)
+    # if shared_route is None:
+    #     return jsonify({"error": "Demo route is unreachable."}), 500
 
-    for start in ((0, 1), (1, 2)):
-        Car(model, model.grid[start], route=[start, *shared_route])
+    # for start in ((0, 1), (1, 2)):
+    #     Car(model, model.grid[start], route=[start, *shared_route])
+    
+    model = CityModel(0, map_name="2026_base.txt", periodic_spawn=True) # CHANGE MAP NAME HERE TO TEST DIFFERENT MAPS
     
     with simulation_lock:
         cityModel = model
