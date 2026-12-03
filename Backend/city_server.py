@@ -112,6 +112,8 @@ def city_state(model):
         "running": model.running,
         "cars": cars,
         "trafficLights": lights,
+        "generatedCars": model.generated_cars,
+        "activeCars": len(cars), # number of cars that are currently in the grid, which is the same as the length of the cars list
         "completedTrips": model.completed_trips,
         "arrivals": [
             {"id": str(car_id), "x": x, "z": z}

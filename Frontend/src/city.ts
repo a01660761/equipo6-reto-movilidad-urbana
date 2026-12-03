@@ -3,6 +3,10 @@
  * Claude helped with ideas, suggestions on how to implement the features, and drafts of the
  * code, which I then reviewed, ran and tested myself (type check and browser tests) before
  * adding it to the project.
+ * 
+ * And I (Manuel) used ChatGPT-6.2 Sol to help me figure out how could I implement 
+ * the step acceleration inside of our already available GUI. None of the code here was directly copied from ChatGPT-6.2 Sol nor was it directly generated 
+ * and inserted by the AI; I reviewed and validated whatever it gave me, prior to adding it myself.
  */
 
 /*
@@ -38,14 +42,17 @@ import fsEmissiveGLSL from '../assets/shaders/fs_emissive.glsl?raw';
 import vsSkyGLSL from '../assets/shaders/vs_sky.glsl?raw';
 import fsSkyGLSL from '../assets/shaders/fs_sky.glsl?raw';
 
-// Each direction has a slightly different tint, to check the orientation
-const ROAD_COLORS: Record<string, Color> = {
-    Right: [0.28, 0.30, 0.38, 1],
-    Left: [0.38, 0.30, 0.28, 1],
-    Up: [0.28, 0.38, 0.30, 1],
-    Down: [0.38, 0.36, 0.26, 1],
-};
-const ROAD_DEFAULT: Color = [0.30, 0.30, 0.30, 1];
+// // Each direction has a slightly different tint, to check the orientation
+// const ROAD_COLORS: Record<string, Color> = {
+//     Right: [0.28, 0.30, 0.38, 1],
+//     Left: [0.38, 0.30, 0.28, 1],
+//     Up: [0.28, 0.38, 0.30, 1],
+//     Down: [0.38, 0.36, 0.26, 1],
+// };
+
+const ROAD_COLOR: Color = [0.30, 0.30, 0.30, 1];
+
+// const ROAD_DEFAULT: Color = [0.30, 0.30, 0.30, 1];
 // Three kinds of buildings, every kind with three colors to choose from
 const HOUSE_COLORS: Color[] = [[0.78, 0.70, 0.55, 1], [0.70, 0.55, 0.45, 1], [0.85, 0.80, 0.65, 1]];
 const TOWER_COLORS: Color[] = [[0.42, 0.48, 0.58, 1], [0.35, 0.55, 0.62, 1], [0.55, 0.58, 0.62, 1]];
@@ -516,7 +523,8 @@ class CityScene extends Scene {
         const z = this.sceneZ(cell.z);
 
         if (cell.type === 'road') {
-            this.addBox(ROAD_COLORS[cell.dir ?? ''] ?? ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
+            this.addBox(ROAD_COLOR, x, 0, z, 1, 0.1, 1);
+            // this.addBox(ROAD_COLORS[cell.dir ?? ''] ?? ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
             this.buildMarkings(cell, x, z);
 
         } else if (cell.type === 'obstacle') {
@@ -527,7 +535,8 @@ class CityScene extends Scene {
 
         } else if (cell.type === 'trafficLight') {
             // Road below, a post, and the black box (1.2 to 1.6). The lamps are drawn in render
-            this.addBox(ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
+            this.addBox(ROAD_COLOR, x, 0, z, 1, 0.1, 1);
+            // this.addBox(ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
             this.addBox(POST_COLOR, x, 0.6, z, 0.2, 1.2, 0.2);
             this.addBox(HOUSING_COLOR, x, 1.4, z, 0.5, 0.4, 0.5);
             this.lamps.set(cell.id ?? `lamp_${x}_${z}`, { x: x, z: z, color: LAMP_COLOR });
@@ -841,6 +850,16 @@ class CityScene extends Scene {
     // Setup UI controls to change the lights of the city
     setupUI(): void {
         const gui = new GUI();
+        const baseDelay = this.updateDelay;
+        const simulationControls = { speed: 1 }; // 1 is normal speed, 5 is 5× faster and 0.5 is half speed
+
+        gui.add(simulationControls, 'speed', 1, 5, 0.5)
+            .name('Velocidad (×)')
+            .onChange((speed: number) => {
+                const delay = baseDelay / speed;
+                this.elapsed *= delay / this.updateDelay; // keep the same progress in the current step
+                this.updateDelay = delay;
+            });
 
         // The city changes by itself from the night to the day and back.
         // This can be turned off to adjust the values of the light.
