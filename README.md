@@ -41,7 +41,7 @@ La respuesta incluye el mapa, el turno actual, los vehículos activos y el estad
 <details>
 <summary>Ejecución local sin Docker (alternativa)</summary>
 
-Utilize Python 3.12, Node.js 25.1 y pnpm 10.33.4 (node técnicamente también es válido) para igualar las versiones de los contenedores.
+Se utilizó Python 3.12, Node.js 25.1 y pnpm 10.33.4 (node técnicamente también es válido) para igualar las versiones de los contenedores.
 
 **Terminal 1**, desde la raíz del repositorio:
 
