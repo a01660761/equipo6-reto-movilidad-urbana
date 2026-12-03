@@ -37,7 +37,7 @@ class CityModel(Model):
         "Down": (0, -1),
     } # defines the offsets for each direction in the grid, used for moving agents in the simulation
 
-    def __init__(self, N, seed=42, *, map_name="2025_base.txt"):
+    def __init__(self, N, seed=42, *, map_name="2026_base.txt", periodic_spawn = False):
 
         super().__init__(seed=seed)
 
@@ -48,6 +48,7 @@ class CityModel(Model):
             dataDictionary = json.load(dictionary_file) # load the map dictionary directly from the city_files directory
 
         self.num_agents = N
+        self.periodic_spawn = periodic_spawn
         self.map_name = map_name
         # note: .hex is a Property not a Method
         self.run_id = uuid4().hex # when /init is called, a new run_id is generated to uniquely identify the simulation run
@@ -248,6 +249,31 @@ class CityModel(Model):
 
         return None
 
+    def spawn_car(self):
+        """Create ONE car at a free entry with a reachable destination."""
+        entries = [
+            position
+            for position in self.entry_candidates
+            if not any(isinstance(agent, Car) for agent in self.grid[position].agents)
+        ] # filter the entry candidates to only include those that do not already have a Car agent in them
+
+        destinations = [
+            agent.cell.coordinate
+            for agent in self.agents_by_type.get(Destination, ())
+        ] # get the coordinates of all Destination agents in the model
+
+        # set both lists to random order
+        self.random.shuffle(entries)
+        self.random.shuffle(destinations)
+
+        for start in entries:
+            for goal in destinations:
+                route = self.find_route(start, goal) # find a route from the start position to the goal position using the A* search algorithm
+                if route is not None:
+                    return Car(self, self.grid[start], route=route) # if a valid route is found, create a new Car agent at the start position with that route
+
+        return None
+
     def step(self):
         """Advance the model by one step."""
         self.arrivals.clear() # each turn now clears the arrivals list, so that it can be populated with the new arrivals for the current step
@@ -258,3 +284,7 @@ class CityModel(Model):
         cars = self.agents_by_type.get(Car)
         if cars is not None:
             cars.shuffle_do("step") # shuffle the order of the cars BEFORE calling their step method to bring randomness
+
+        if self.periodic_spawn and self.steps % 10 == 0: # counter for spawning cars every 10 steps
+            if self.spawn_car() is None:
+                self.running = False # if no valid entry and destination can be found for a new car, stop the simulation
