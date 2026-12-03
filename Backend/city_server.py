@@ -146,7 +146,7 @@ def reset_city():
 
 
     # test with a shared route for multiple cars, to test the traffic light rules
-    model = CityModel(2, map_name="2026_base.txt")
+    model = CityModel(2, map_name="2026_base.txt", periodic_spawn = True)
     merge_cell, goal = (1, 1), (32, 10)
     shared_route = model.find_route(merge_cell, goal)
     if shared_route is None:
@@ -180,7 +180,7 @@ def advance_city():
         if model.running:
             model.step()
             currentStep = model.steps
-            if model.completed_trips >= model.num_agents:
+            if not model.periodic_spawn and model.completed_trips >= model.num_agents:
                 model.running = False # if all cars have completed their trips, stop the simulation
 
         return jsonify(city_state(model))
