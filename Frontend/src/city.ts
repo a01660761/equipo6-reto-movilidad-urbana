@@ -2,26 +2,23 @@
  * I used Claude Sonnet 5.5 (Anthropic) for assistance and guidance in writing this code.
  * Claude helped with ideas, suggestions on how to implement the features, and drafts of the
  * code, which I then reviewed, ran and tested myself (type check and browser tests) before
- * adding it to the project. - Ariel Pulver (A01786822)
+ * adding it to the project.
  */
 
 /*
- * Scene of the city: draws the map (roads, obstacles, destinations and
- * traffic lights) and the cars, using the 8-bit models of the cars.
- * The map and the state of the simulation come from the Flask server.
- *
- * To be able to draw many cars (100 to 250):
- *  - the static parts of the map are merged in a few big shapes
- *  - all the cars of a model are drawn at once, using instances
+ * Scene of the city: draws the map (roads, obstacles, destinations and traffic lights) and the
+ * cars, using the 8-bit models. The map and the state of the simulation come from the Flask
+ * server. To draw many cars (100 to 250), the static parts of the map are merged in a few big
+ * shapes, and all the cars of a model are drawn at once, using instances.
  */
 
 'use strict';
 
 import * as twgl from 'twgl-base.js';
+import GUI from 'lil-gui';
 import { M4, V3, type Mat4, type Vec3 } from '../libs/3d-lib';
 import { Scene } from '../libs/scene_multi_shader.js';
 import { type Color } from '../libs/color.ts';
-import { Object3DProgram } from '../libs/object3d_multi_shader.ts';
 import { Camera3D } from '../libs/camera3d.ts';
 import { Light3D } from '../libs/light3d.ts';
 import { cubeFaceColors } from '../libs/shapes.ts';
@@ -36,8 +33,10 @@ import vsFlatGLSL from '../assets/shaders/vs_flat.glsl?raw';
 import fsFlatGLSL from '../assets/shaders/fs_flat.glsl?raw';
 import vsInstancedGLSL from '../assets/shaders/vs_instanced.glsl?raw';
 import fsInstancedGLSL from '../assets/shaders/fs_instanced.glsl?raw';
-import vsStarsGLSL from '../assets/shaders/vs_stars.glsl?raw';
-import fsStarsGLSL from '../assets/shaders/fs_stars.glsl?raw';
+import vsEmissiveGLSL from '../assets/shaders/vs_emissive.glsl?raw';
+import fsEmissiveGLSL from '../assets/shaders/fs_emissive.glsl?raw';
+import vsSkyGLSL from '../assets/shaders/vs_sky.glsl?raw';
+import fsSkyGLSL from '../assets/shaders/fs_sky.glsl?raw';
 
 // Each direction has a slightly different tint, to check the orientation
 const ROAD_COLORS: Record<string, Color> = {
@@ -48,21 +47,9 @@ const ROAD_COLORS: Record<string, Color> = {
 };
 const ROAD_DEFAULT: Color = [0.30, 0.30, 0.30, 1];
 // Three kinds of buildings, every kind with three colors to choose from
-const HOUSE_COLORS: Color[] = [
-    [0.78, 0.70, 0.55, 1],
-    [0.70, 0.55, 0.45, 1],
-    [0.85, 0.80, 0.65, 1],
-];
-const TOWER_COLORS: Color[] = [
-    [0.42, 0.48, 0.58, 1],
-    [0.35, 0.55, 0.62, 1],
-    [0.55, 0.58, 0.62, 1],
-];
-const STEPPED_COLORS: Color[] = [
-    [0.62, 0.40, 0.33, 1],
-    [0.70, 0.35, 0.30, 1],
-    [0.60, 0.45, 0.30, 1],
-];
+const HOUSE_COLORS: Color[] = [[0.78, 0.70, 0.55, 1], [0.70, 0.55, 0.45, 1], [0.85, 0.80, 0.65, 1]];
+const TOWER_COLORS: Color[] = [[0.42, 0.48, 0.58, 1], [0.35, 0.55, 0.62, 1], [0.55, 0.58, 0.62, 1]];
+const STEPPED_COLORS: Color[] = [[0.62, 0.40, 0.33, 1], [0.70, 0.35, 0.30, 1], [0.60, 0.45, 0.30, 1]];
 const ROOF_COLOR: Color = [0.45, 0.22, 0.18, 1];
 const DESTINATION_COLOR: Color = [0.20, 0.50, 0.90, 1];
 const POST_COLOR: Color = [0.20, 0.20, 0.20, 1];
@@ -71,14 +58,20 @@ const LAMP_COLOR: Color = [0.95, 0.80, 0.10, 1];
 const HOUSING_COLOR: Color = [0.04, 0.04, 0.04, 1];
 const GREEN: Color = [0.10, 0.80, 0.20, 1];
 const RED: Color = [0.90, 0.15, 0.10, 1];
+// A green or red traffic light is a point light that lights the surfaces near it, up to its
+// radius. It has a lamp on its top face and another on its bottom face: two point lights
+const POINT_LIGHT_RADIUS = 3.0;
+const POINT_LIGHT_HEIGHTS = [1.7, 1.1];
+const POINT_LIGHT_INTENSITY = 1.0;
+// Height of the top lamp and of the bottom lamp (the black box goes from 1.2 to 1.6)
+const LAMP_HEIGHTS = [1.61, 1.19];
+const LAMP_SIZE: Vec3 = V3.create(0.4, 0.02, 0.4);
 
-// Every box has 24 vertices, so a shape with this many boxes has less than
-// 65535 vertices, the limit of the indices
+// Every box has 24 vertices: this many boxes stay under the limit of 65535 vertices
 const MAX_BOXES = 2500;
 const IDENTITY: Mat4 = M4.identity();
 
-// Lines painted on the roads: white and dashed between two lanes that go
-// the same way, double yellow between two lanes that go opposite ways
+// Lines on the roads: dashed white between lanes with the same way, double yellow if opposite
 const LINE_WHITE: Color = [0.92, 0.92, 0.92, 1];
 const LINE_YELLOW: Color = [0.95, 0.80, 0.10, 1];
 // The lines are thin boxes on top of the road (the top of the road is at 0.05)
@@ -88,9 +81,8 @@ const DASH_LENGTH = 0.5;
 const DASH_WIDTH = 0.06;
 const YELLOW_WIDTH = 0.035;
 
-// Models of the cars (the files are in public/models). In the model files the
-// front of the car is the +x direction, the wheels are centered in x = front
-// and x = rear, at z = +-WHEEL_SIDE, and they have a radius of 0.75.
+// Models of the cars (files in public/models). The front of the car is +x, and the wheels are
+// at x = front and x = rear, z = +-WHEEL_SIDE, with a radius of 0.75.
 type CarModel = {
     file: string;
     front: number;
@@ -121,25 +113,36 @@ const PAINT_COLORS: Color[] = [
 // Height of the top of the road, where the cars drive
 const GROUND = 0.05;
 
-// Light of the city (Phong model): a low sun, like in the evening.
-// The position is relative to the center of the map. It is far away and low,
-// so the light comes from the side and the faces on the other side stay dark.
-const LIGHT_OFFSET: Vec3 = V3.create(60, 14, -40);
-// Cold and dark ambient light, and warm orange light of the sun
-const LIGHT_AMBIENT: Color = [0.22, 0.25, 0.38, 1];
-const LIGHT_DIFFUSE: Color = [1.00, 0.62, 0.32, 1];
-const LIGHT_SPECULAR: Color = [0.35, 0.25, 0.15, 1];
-// How small and sharp the bright spots are (a higher number is a smaller spot)
-const SHININESS = 24;
-// Color of the sky behind the city: dark, like space, with stars
-const SKY_COLOR: Color = [0.02, 0.02, 0.06, 1];
-// The stars are points far away from the city, all around it
-const STAR_COUNT = 500;
-const STAR_DISTANCE = 120;
+// Light (Phong model) and sky at night and at day: the city changes slowly from one to the other.
+// The light position is relative to the center of the map, so it works with any map size.
+// Night: a low sun to one side, cold dark ambient light, dark sky with stars
+const NIGHT = {
+    lightOffset: V3.create(65.3, 22.6, 82),
+    ambient: [0.149, 0.161, 0.231, 1],
+    diffuse: [0.969, 0.816, 0.690, 1],
+    specular: [0.082, 0.090, 0.176, 1],
+    shininess: 24,                  // How small and sharp the bright spots are
+    sky: [0.02, 0.02, 0.06],        // Color of the sky at the top
+};
+// Day: high white sun, blue sky and clouds (a first try, to adjust with the panel)
+const DAY = {
+    lightOffset: V3.create(20, 60, -20),
+    ambient: [0.45, 0.50, 0.60, 1],
+    diffuse: [1.00, 0.96, 0.88, 1],
+    specular: [0.40, 0.40, 0.40, 1],
+    shininess: 24,
+    sky: [0.25, 0.52, 0.92],
+};
+// Seconds of the whole cycle: night, day, and night again
+const CYCLE_SECONDS = 30;
+
+// Mix two numbers: gives a when t is 0, and b when t is 1
+function mix(a: number, b: number, t: number): number {
+    return a + (b - a) * t;
+}
 
 // A car of the simulation. In the scene, the front of the car is the +z direction.
 type Car = {
-    id: string;
     model: number;          // Index in CAR_MODELS
     paint: Color;           // Color of the paint of this car
     from: Vec3;             // Position at the start of the step
@@ -163,6 +166,24 @@ type Wheel = {
     rollSign: number;
 };
 
+// A lamp of a traffic light: its place in the scene and its color
+type Lamp = {
+    x: number;
+    z: number;
+    color: Color;
+};
+
+// Number of point lights of a map: two per traffic light (no fixed maximum, so none is left dark)
+function countPointLights(city: CityMap): number {
+    const trafficLights = city.cells.filter(cell => cell.type === 'trafficLight').length;
+    return Math.max(1, trafficLights * POINT_LIGHT_HEIGHTS.length);
+}
+
+// Writes the size of the point light arrays (MAX_POINT_LIGHTS) in the code of the fragment shader
+function withPointLights(source: string, count: number): string {
+    return source.replace(/const int MAX_POINT_LIGHTS = \d+;/, `const int MAX_POINT_LIGHTS = ${count};`);
+}
+
 // Shows a message of the state of the simulation in the page (if the page has the place for it)
 function showSimulationStatus(message: string): void {
     const status = document.querySelector('#simulation-status');
@@ -173,13 +194,28 @@ function showSimulationStatus(message: string): void {
 
 class CityScene extends Scene {
 
+    // Values that can be changed with the panel of the page
+    settings = {
+        cycle: true,
+        ambience: 'night',
+        shininess: NIGHT.shininess,
+        pointRadius: POINT_LIGHT_RADIUS,
+        pointIntensity: POINT_LIGHT_INTENSITY,
+    };
+
     camera: Camera3D;
     light: Light3D;
+    // How much day there is now: 0 is the night, 1 is the day. And the time
+    // of the cycle in seconds (0 is the night, half of the cycle is the day)
+    daylight: number = 0;
+    cycleTime: number = 0;
     city: CityMap;
-    // The lamps of the traffic lights, that change color
-    cityObjects: Object3DProgram[] = [];
     // The lamp of each traffic light, by id (to change its color)
-    lamps: Map<string, Object3DProgram> = new Map();
+    lamps: Map<string, Lamp> = new Map();
+    // Positions and colors of the point lights sent to the shaders (3 numbers each)
+    maxPointLights: number = 0;
+    pointPositions: Float32Array = new Float32Array(0);
+    pointColors: Float32Array = new Float32Array(0);
     // The road cells by position, to paint the lines between lanes
     roads: Map<string, MapCell> = new Map();
     // The static boxes of the map, grouped by color, and the shapes made from them
@@ -202,8 +238,10 @@ class CityScene extends Scene {
     // True while a request for the next step is waiting for the server
     waiting: boolean = false;
 
-    // Simulation step shown, and time since the last update (in milliseconds)
-    step: number = 0;
+    // Time in seconds, to move the clouds
+    skyTime: number = 0;
+
+    // Time since the last update (in milliseconds)
     running: boolean = true;
     elapsed: number = 0;
     updateDelay: number = 1000;
@@ -222,12 +260,18 @@ class CityScene extends Scene {
         stressCount: number = 0,
     ) {
         super(gl, {
-            flat: {vs: vsFlatGLSL, fs: fsFlatGLSL},
-            instanced: {vs: vsInstancedGLSL, fs: fsInstancedGLSL},
-            stars: {vs: vsStarsGLSL, fs: fsStarsGLSL},
+            flat: {vs: vsFlatGLSL, fs: withPointLights(fsFlatGLSL, countPointLights(city))},
+            instanced: {vs: vsInstancedGLSL, fs: withPointLights(fsInstancedGLSL, countPointLights(city))},
+            emissive: {vs: vsEmissiveGLSL, fs: fsEmissiveGLSL},
+            sky: {vs: vsSkyGLSL, fs: fsSkyGLSL},
         });
 
         this.city = city;
+        this.maxPointLights = countPointLights(city);
+        this.pointPositions = new Float32Array(3 * this.maxPointLights);
+        this.pointColors = new Float32Array(3 * this.maxPointLights);
+        const centerX = (city.width - 1) / 2;
+        const centerZ = (city.height - 1) / 2;
 
         // Camera looking at the center of the map
         this.camera = new Camera3D(
@@ -236,24 +280,16 @@ class CityScene extends Scene {
             0,                                          // Azimut
             1.2,                                        // Elevation
             [0, 0, 10],
-            [(city.width - 1) / 2, 0, (city.height - 1) / 2]);
+            [centerX, 0, centerZ]);
         this.camera.setupControls();
 
-        // The low sun, to one side of the map
-        this.light = new Light3D(
-            0,                                                  // ID
-            [(city.width - 1) / 2 + LIGHT_OFFSET[0], LIGHT_OFFSET[1], (city.height - 1) / 2 + LIGHT_OFFSET[2]],
-            LIGHT_AMBIENT,
-            LIGHT_DIFFUSE,
-            LIGHT_SPECULAR);
+        // The light of the city, with the values of the night
+        this.light = new Light3D(0, [0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]);
+        this.applyDaylight(0);
 
-        // The stars of the sky
-        this.addObject('stars', 'stars', {
-            a_position: { numComponents: 3, data: this.createStars(city) },
-        }, [1, 1, 1, 1]);
-
-        // Base shape for the lamps of the traffic lights
-        this.addObject('cube', 'flat', cubeFaceColors(0.5), [1, 1, 1, 1]);
+        // Base shape for the lamps of the traffic lights. They show their own
+        // color, without light, like a lamp that emits light
+        this.addObject('cube', 'emissive', cubeFaceColors(0.5), [1, 1, 1, 1]);
 
         // Every part of the models of the cars is an object of the scene
         this.wheelParts = this.addModel('wheel', wheelModel);
@@ -273,6 +309,12 @@ class CityScene extends Scene {
         }
         this.buildStatic();
 
+        // Every point light uses two of the uniforms of the graphics card (position and color)
+        const maxUniforms = gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) as number;
+        if (2 * this.maxPointLights + 40 > maxUniforms) {
+            console.warn(`The map has ${this.maxPointLights} point lights, too many for this graphics card`);
+        }
+
         if (stressCount > 0) {
             this.stress = new StressCars(city, stressCount);
         }
@@ -281,8 +323,7 @@ class CityScene extends Scene {
         this.applyState(state);
     }
 
-    // Adds the parts of a model as objects of the scene. Every part is drawn
-    // with instances, so it has a matrix and a color for each copy.
+    // Adds the parts of a model as objects of the scene, drawn with instances (a matrix and a color per copy)
     addModel(prefix: string, parts: ObjPart[]): ModelPart[] {
         const { gl } = this;
         return parts.map((part) => {
@@ -299,10 +340,8 @@ class CityScene extends Scene {
         });
     }
 
-    // The fixed part of the matrix of the four wheels of a model of car.
-    // The wheel model has its axis along x, with the rim towards +x.
-    // It is turned 90 degrees, so the rim is on the outside of the car.
-    // The roll has the opposite sign on the two sides of the car.
+    // The fixed matrix of the four wheels of a model. The wheel has its axis along x with the rim
+    // towards +x, so it is turned 90 degrees to put the rim outside. The roll is opposite on each side.
     createWheels(model: CarModel): Wheel[] {
         const wheels: Wheel[] = [];
         for (const x of [model.front, model.rear]) {
@@ -316,56 +355,52 @@ class CityScene extends Scene {
         return wheels;
     }
 
-    // Random points on a big sphere around the center of the map. A simple
-    // formula makes the random numbers, so the stars are the same every time.
-    createStars(city: CityMap): Float32Array {
-        const stars = new Float32Array(3 * STAR_COUNT);
-        let seed = 12345;
-        const random = (): number => {
-            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-            return seed / 4294967296;
-        };
-
-        for (let i = 0; i < STAR_COUNT; i++) {
-            // A uniform direction on the sphere
-            const y = 2 * random() - 1;
-            const angle = 2 * Math.PI * random();
-            const ring = Math.sqrt(1 - y * y);
-            stars[3 * i] = (city.width - 1) / 2 + STAR_DISTANCE * ring * Math.cos(angle);
-            stars[3 * i + 1] = STAR_DISTANCE * y;
-            stars[3 * i + 2] = (city.height - 1) / 2 + STAR_DISTANCE * ring * Math.sin(angle);
+    // Sets the light for a moment of the day: 0 is night, 1 is day, and in between mixes the two ambiences
+    applyDaylight(daylight: number): void {
+        this.daylight = daylight;
+        this.light.position.x = (this.city.width - 1) / 2 + mix(NIGHT.lightOffset[0], DAY.lightOffset[0], daylight);
+        this.light.position.y = mix(NIGHT.lightOffset[1], DAY.lightOffset[1], daylight);
+        this.light.position.z = (this.city.height - 1) / 2 + mix(NIGHT.lightOffset[2], DAY.lightOffset[2], daylight);
+        for (let i = 0; i < 4; i++) {
+            this.light.ambient[i] = mix(NIGHT.ambient[i], DAY.ambient[i], daylight);
+            this.light.diffuse[i] = mix(NIGHT.diffuse[i], DAY.diffuse[i], daylight);
+            this.light.specular[i] = mix(NIGHT.specular[i], DAY.specular[i], daylight);
         }
-        return stars;
+        this.settings.shininess = mix(NIGHT.shininess, DAY.shininess, daylight);
     }
 
-    // Draws the stars as points
-    drawStars(viewProjectionMatrix: Mat4): void {
+    // Draws the sky: one big triangle over the screen; the shader paints the sky and the clouds
+    drawSky(viewProjectionMatrix: Mat4): void {
         const { gl } = this;
-        const object = this.getObject('stars');
-        gl.useProgram(object.programInfo.program);
-        twgl.setUniforms(object.programInfo, { u_viewProjection: viewProjectionMatrix });
-        gl.bindVertexArray(object.vao);
-        twgl.drawBufferInfo(gl, object.bufferInfo, gl.POINTS);
+        const program = this.programs.get('sky');
+        if (program === undefined) {
+            return;
+        }
+        const center = V3.create((this.city.width - 1) / 2, 0, (this.city.height - 1) / 2);
+        // The color of the sky changes from the night to the day
+        const sky = NIGHT.sky.map((value, i) => mix(value, DAY.sky[i], this.daylight));
+
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.CULL_FACE);
+        gl.useProgram(program.program);
+        twgl.setUniforms(program, {
+            u_inverseViewProjection: M4.inverse(viewProjectionMatrix),
+            u_cameraPosition: this.camera.posArray,
+            u_sunDirection: V3.normalize(V3.subtract(this.light.posArray, center)),
+            u_skyColor: sky,
+            u_daylight: this.daylight,
+            u_time: this.skyTime,
+        });
+        gl.bindVertexArray(null);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.enable(gl.DEPTH_TEST);
+        gl.enable(gl.CULL_FACE);
     }
 
     // The server sends z counting from the bottom of the map file.
     // Flip it back, so the 3D city looks like the map file.
     sceneZ(z: number): number {
         return this.city.height - 1 - z;
-    }
-
-    // Creates a copy of the base cube with its position, scale and color
-    place(
-        name: string,
-        color: Color,
-        x: number, y: number, z: number,
-        sx: number, sy: number, sz: number,
-    ): Object3DProgram {
-        const object = this.duplicateObject(name, 'cube', color);
-        object.setPosition(x, y, z);
-        object.transforms.s = { x: sx, y: sy, z: sz };
-        this.cityObjects.push(object);
-        return object;
     }
 
     // Saves a box of the static map, to be merged with the others of its color
@@ -394,49 +429,41 @@ class CityScene extends Scene {
         }
     }
 
-    // Paints the line between a road cell and the next lane beside it.
-    // Cells that go left or right have the next lane in z, and cells that go
-    // up or down have it in x. Every pair of lanes is checked only once.
+    // Paints the line between a road cell and the next lane (in z for left/right cells, in x for up/down)
     buildMarkings(cell: MapCell, x: number, z: number): void {
-        const horizontal = cell.dir === 'Left' || cell.dir === 'Right';
-        const vertical = cell.dir === 'Up' || cell.dir === 'Down';
-        if (!horizontal && !vertical) {
+        const isHorizontal = (dir?: string) => dir === 'Left' || dir === 'Right';
+        const isVertical = (dir?: string) => dir === 'Up' || dir === 'Down';
+        const horizontal = isHorizontal(cell.dir);
+        if (!horizontal && !isVertical(cell.dir)) {
             return;
         }
 
         const next = horizontal
             ? this.roads.get(`${cell.x}_${cell.z + 1}`)
             : this.roads.get(`${cell.x + 1}_${cell.z}`);
-        if (next === undefined) {
-            return;
-        }
         // A corner or a crossing has no line
-        const nextHorizontal = next.dir === 'Left' || next.dir === 'Right';
-        const nextVertical = next.dir === 'Up' || next.dir === 'Down';
-        if ((horizontal && !nextHorizontal) || (vertical && !nextVertical)) {
+        if (next === undefined || !(horizontal ? isHorizontal(next.dir) : isVertical(next.dir))) {
             return;
         }
 
-        // The line is in the edge between the two cells
+        // The line is on the edge between the two cells; the offset moves it across the road
         const lineX = horizontal ? x : x + 0.5;
         const lineZ = horizontal ? z - 0.5 : z;
+        const line = (color: Color, offset: number, length: number, width: number): void => {
+            if (horizontal) {
+                this.addBox(color, lineX, LINE_Y, lineZ + offset, length, LINE_HEIGHT, width);
+            } else {
+                this.addBox(color, lineX + offset, LINE_Y, lineZ, width, LINE_HEIGHT, length);
+            }
+        };
 
         if (next.dir === cell.dir) {
             // Same way: one short white dash in the middle of the cell
-            if (horizontal) {
-                this.addBox(LINE_WHITE, lineX, LINE_Y, lineZ, DASH_LENGTH, LINE_HEIGHT, DASH_WIDTH);
-            } else {
-                this.addBox(LINE_WHITE, lineX, LINE_Y, lineZ, DASH_WIDTH, LINE_HEIGHT, DASH_LENGTH);
-            }
+            line(LINE_WHITE, 0, DASH_LENGTH, DASH_WIDTH);
         } else {
             // Opposite ways: two yellow lines along the whole cell
-            for (const side of [-1, 1]) {
-                if (horizontal) {
-                    this.addBox(LINE_YELLOW, lineX, LINE_Y, lineZ + side * YELLOW_WIDTH, 1, LINE_HEIGHT, YELLOW_WIDTH);
-                } else {
-                    this.addBox(LINE_YELLOW, lineX + side * YELLOW_WIDTH, LINE_Y, lineZ, YELLOW_WIDTH, LINE_HEIGHT, 1);
-                }
-            }
+            line(LINE_YELLOW, -YELLOW_WIDTH, 1, YELLOW_WIDTH);
+            line(LINE_YELLOW, YELLOW_WIDTH, 1, YELLOW_WIDTH);
         }
     }
 
@@ -450,10 +477,8 @@ class CityScene extends Scene {
         ];
     }
 
-    // Builds one of three kinds of buildings: a house with a roof, a tall
-    // tower, or a building with three levels. The kind, the size and the color
-    // depend only on the position in the map, so every building is always
-    // the same one and the kinds are mixed in different places.
+    // Builds a house with a roof, a tall tower or a three-level building. The kind, size and
+    // color depend only on the position, so each building is always the same one.
     buildBuilding(cellX: number, cellZ: number, x: number, z: number): void {
         // Mix the position to get a number, and take different parts of it
         let hash = Math.imul(cellX, 73856093) ^ Math.imul(cellZ, 19349663);
@@ -489,11 +514,9 @@ class CityScene extends Scene {
     buildCell(cell: MapCell): void {
         const x = cell.x;
         const z = this.sceneZ(cell.z);
-        const name = `${x}_${z}`;
 
         if (cell.type === 'road') {
-            const color = ROAD_COLORS[cell.dir ?? ''] ?? ROAD_DEFAULT;
-            this.addBox(color, x, 0, z, 1, 0.1, 1);
+            this.addBox(ROAD_COLORS[cell.dir ?? ''] ?? ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
             this.buildMarkings(cell, x, z);
 
         } else if (cell.type === 'obstacle') {
@@ -503,21 +526,17 @@ class CityScene extends Scene {
             this.addBox(DESTINATION_COLOR, x, 0, z, 1, 0.1, 1);
 
         } else if (cell.type === 'trafficLight') {
-            // Road below, a post and the box of the light on top (only its top face changes)
+            // Road below, a post, and the black box (1.2 to 1.6). The lamps are drawn in render
             this.addBox(ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
             this.addBox(POST_COLOR, x, 0.6, z, 0.2, 1.2, 0.2);
-            // The black box (the top of it is at 1.6), and a thin face on top
-            // of it that is the light: it changes to green or red
             this.addBox(HOUSING_COLOR, x, 1.4, z, 0.5, 0.4, 0.5);
-            const lamp = this.place(`lamp_${name}`, LAMP_COLOR, x, 1.61, z, 0.4, 0.02, 0.4);
-            this.lamps.set(cell.id ?? name, lamp);
+            this.lamps.set(cell.id ?? `lamp_${x}_${z}`, { x: x, z: z, color: LAMP_COLOR });
         }
     }
 
     // Updates the scene with the state of the simulation
     applyState(state: CityState): void {
         this.runId = state.runId;
-        this.step = state.step;
         // With the test of many cars the fake cars keep moving
         this.running = state.running || this.stress !== null;
 
@@ -545,7 +564,6 @@ class CityScene extends Scene {
             if (existing === undefined) {
                 // A new car appears directly in its cell
                 this.cars.set(car.id, {
-                    id: car.id,
                     model: this.carCount % CAR_MODELS.length,
                     paint: PAINT_COLORS[this.carCount % PAINT_COLORS.length],
                     from: target,
@@ -615,47 +633,18 @@ class CityScene extends Scene {
         transforms: Mat4,
         viewProjectionMatrix: Mat4,
     ): void {
-        // World-View-Projection
-        const wvpMat: Mat4 = M4.multiply(viewProjectionMatrix, transforms);
-
-        // The matrix to be used for normal transformations
-        const normalMat = M4.transpose(M4.inverse(transforms));
-
         const uniforms = {
             u_world: transforms,
-            u_worldViewProjection: wvpMat,
-            u_worldInverseTransform: normalMat,
+            u_worldViewProjection: M4.multiply(viewProjectionMatrix, transforms),
+            // The matrix to be used for normal transformations
+            u_worldInverseTransform: M4.transpose(M4.inverse(transforms)),
             u_color: color,
         };
 
         this.drawObject(shape, uniforms);
     }
 
-    prepareObject(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
-        // Prepare the vector for translation and scale
-        const v3_tra: Vec3 = object.posArray;
-        const v3_sca: Vec3 = object.scaArray;
-
-        // Create the individual transform matrices
-        const scaMat: Mat4 = M4.scale(v3_sca);
-        const rotXMat: Mat4 = M4.rotationX(object.transforms.rr.x);
-        const rotYMat: Mat4 = M4.rotationY(object.transforms.rr.y);
-        const rotZMat: Mat4 = M4.rotationZ(object.transforms.rr.z);
-        const traMat: Mat4 = M4.translation(v3_tra);
-
-        // Create the composite matrix with all transformations
-        let transforms: Mat4 = M4.identity();
-        transforms = M4.multiply(scaMat, transforms);
-        transforms = M4.multiply(rotXMat, transforms);
-        transforms = M4.multiply(rotYMat, transforms);
-        transforms = M4.multiply(rotZMat, transforms);
-        transforms = M4.multiply(traMat, transforms);
-
-        this.drawTransformed('cube', object.color, transforms, viewProjectionMatrix);
-    }
-
-    // Draws many copies of a shape with one call. Every copy has its own
-    // matrix (16 numbers) and color (4 numbers) in the arrays.
+    // Draws many copies of a shape with one call; each has its own matrix and color
     drawInstanced(
         shape: string,
         worlds: Float32Array,
@@ -682,8 +671,7 @@ class CityScene extends Scene {
         twgl.drawBufferInfo(gl, object.bufferInfo, gl.TRIANGLES, undefined, 0, count);
     }
 
-    // Draws all the cars: one call for every material of every model of car,
-    // and one for every material of the wheels (shared by all the cars)
+    // Draws all the cars: one call per material of each model, and one per material of the wheels
     drawCars(t: number, viewProjectionMatrix: Mat4): void {
         // Group the cars by model
         const groups: Car[][] = CAR_MODELS.map(() => []);
@@ -752,23 +740,29 @@ class CityScene extends Scene {
         gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
 
         // Ask for the next step of the simulation after the delay
-        if (!this.waiting) {
+        if (this.running && !this.waiting) {
             this.elapsed += deltaTime;
-            if (this.running && this.elapsed >= this.updateDelay) {
+            if (this.elapsed >= this.updateDelay) {
                 this.requestStep();
             }
         }
 
-        const t = Math.min(this.elapsed / this.updateDelay, 1);
-
+        // Move the cars smoothly from the previous cell to the new one
+        const t = this.running ? Math.min(this.elapsed / this.updateDelay, 1) : 1;
         for (const car of this.cars.values()) {
             car.pos[0] = car.from[0] + (car.to[0] - car.from[0]) * t;
             car.pos[1] = car.from[1] + (car.to[1] - car.from[1]) * t;
             car.pos[2] = car.from[2] + (car.to[2] - car.from[2]) * t;
         }
 
-        // Clear the canvas
-        gl.clearColor(SKY_COLOR[0], SKY_COLOR[1], SKY_COLOR[2], SKY_COLOR[3]);
+        // Change slowly from the night to the day and back
+        if (this.settings.cycle) {
+            this.cycleTime = (this.cycleTime + deltaTime / 1000) % CYCLE_SECONDS;
+            this.applyDaylight(0.5 - 0.5 * Math.cos(2 * Math.PI * this.cycleTime / CYCLE_SECONDS));
+        }
+
+        // Clear the canvas (the sky is drawn over it)
+        gl.clearColor(0, 0, 0, 1);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
         // Tell webgl to cull faces
@@ -779,28 +773,57 @@ class CityScene extends Scene {
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
 
-        // The light and the camera position are the same for all the shapes
+        // The green and red traffic lights are point lights
+        let pointCount = 0;
+        for (const lamp of this.lamps.values()) {
+            if (lamp.color === LAMP_COLOR) {
+                continue;
+            }
+            for (const height of POINT_LIGHT_HEIGHTS) {
+                if (pointCount >= this.maxPointLights) {
+                    break;
+                }
+                this.pointPositions.set([lamp.x, height, lamp.z], 3 * pointCount);
+                this.pointColors.set([
+                    lamp.color[0] * this.settings.pointIntensity,
+                    lamp.color[1] * this.settings.pointIntensity,
+                    lamp.color[2] * this.settings.pointIntensity,
+                ], 3 * pointCount);
+                pointCount++;
+            }
+        }
+
+        // The lights and the camera position are the same for all the shapes
         const lightUniforms = {
             u_lightWorldPosition: this.light.posArray,
             u_viewWorldPosition: this.camera.posArray,
             u_ambientLight: this.light.ambient,
             u_diffuseLight: this.light.diffuse,
             u_specularLight: this.light.specular,
-            u_shininess: SHININESS,
+            u_shininess: this.settings.shininess,
+            u_pointLightCount: pointCount,
+            u_pointLightPosition: this.pointPositions,
+            u_pointLightColor: this.pointColors,
+            u_pointLightRadius: this.settings.pointRadius,
         };
         for (const program of this.programs.values()) {
             gl.useProgram(program.program);
             twgl.setUniforms(program, lightUniforms);
         }
 
-        this.drawStars(viewProjectionMatrix);
+        this.skyTime += deltaTime / 1000;
+        this.drawSky(viewProjectionMatrix);
 
         // The map is already in its place, so it needs no transformation
         for (const shape of this.staticShapes) {
             this.drawTransformed(shape.name, shape.color, IDENTITY, viewProjectionMatrix);
         }
-        for (const object of this.cityObjects) {
-            this.prepareObject(object, viewProjectionMatrix);
+        // The lamps of the traffic lights: a flat cube on the top and another one on the bottom
+        for (const lamp of this.lamps.values()) {
+            for (const height of LAMP_HEIGHTS) {
+                const world: Mat4 = M4.multiply(M4.translation(V3.create(lamp.x, height, lamp.z)), M4.scale(LAMP_SIZE));
+                this.drawTransformed('cube', lamp.color, world, viewProjectionMatrix);
+            }
         }
         this.drawCars(t, viewProjectionMatrix);
 
@@ -815,8 +838,36 @@ class CityScene extends Scene {
         this.countFrames(deltaTime);
     }
 
-    // No controls yet
+    // Setup UI controls to change the lights of the city
     setupUI(): void {
+        const gui = new GUI();
+
+        // The city changes by itself from the night to the day and back.
+        // This can be turned off to adjust the values of the light.
+        gui.add(this.settings, 'cycle').name('auto day/night');
+
+        // Go to the night or to the day by hand. The cycle goes on from there:
+        // after the day it goes to the night, and after the night to the day.
+        gui.add(this.settings, 'ambience', ['night', 'day'])
+            .onChange((name: string) => {
+                this.cycleTime = name === 'day' ? CYCLE_SECONDS / 2 : 0;
+                this.applyDaylight(name === 'day' ? 1 : 0);
+            });
+
+        // Settings for the light of the sun
+        const lightFolder = gui.addFolder('Light:');
+        lightFolder.add(this.light.position, 'x', -150, 150).decimals(2).listen();
+        lightFolder.add(this.light.position, 'y', 0, 100).decimals(2).listen();
+        lightFolder.add(this.light.position, 'z', -150, 150).decimals(2).listen();
+        lightFolder.addColor(this.light, 'ambient').listen();
+        lightFolder.addColor(this.light, 'diffuse').listen();
+        lightFolder.addColor(this.light, 'specular').listen();
+        lightFolder.add(this.settings, 'shininess', 1, 200, 1).listen();
+
+        // Settings for the lights of the traffic lights
+        const trafficFolder = gui.addFolder('Traffic lights:');
+        trafficFolder.add(this.settings, 'pointRadius', 0.5, 8).decimals(2);
+        trafficFolder.add(this.settings, 'pointIntensity', 0, 4).decimals(2);
     }
 }
 
