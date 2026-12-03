@@ -48,21 +48,9 @@ const ROAD_COLORS: Record<string, Color> = {
 };
 const ROAD_DEFAULT: Color = [0.30, 0.30, 0.30, 1];
 // Three kinds of buildings, every kind with three colors to choose from
-const HOUSE_COLORS: Color[] = [
-    [0.78, 0.70, 0.55, 1],
-    [0.70, 0.55, 0.45, 1],
-    [0.85, 0.80, 0.65, 1],
-];
-const TOWER_COLORS: Color[] = [
-    [0.42, 0.48, 0.58, 1],
-    [0.35, 0.55, 0.62, 1],
-    [0.55, 0.58, 0.62, 1],
-];
-const STEPPED_COLORS: Color[] = [
-    [0.62, 0.40, 0.33, 1],
-    [0.70, 0.35, 0.30, 1],
-    [0.60, 0.45, 0.30, 1],
-];
+const HOUSE_COLORS: Color[] = [[0.78, 0.70, 0.55, 1], [0.70, 0.55, 0.45, 1], [0.85, 0.80, 0.65, 1]];
+const TOWER_COLORS: Color[] = [[0.42, 0.48, 0.58, 1], [0.35, 0.55, 0.62, 1], [0.55, 0.58, 0.62, 1]];
+const STEPPED_COLORS: Color[] = [[0.62, 0.40, 0.33, 1], [0.70, 0.35, 0.30, 1], [0.60, 0.45, 0.30, 1]];
 const ROOF_COLOR: Color = [0.45, 0.22, 0.18, 1];
 const DESTINATION_COLOR: Color = [0.20, 0.50, 0.90, 1];
 const POST_COLOR: Color = [0.20, 0.20, 0.20, 1];
@@ -139,7 +127,6 @@ const STAR_DISTANCE = 120;
 
 // A car of the simulation. In the scene, the front of the car is the +z direction.
 type Car = {
-    id: string;
     model: number;          // Index in CAR_MODELS
     paint: Color;           // Color of the paint of this car
     from: Vec3;             // Position at the start of the step
@@ -176,8 +163,6 @@ class CityScene extends Scene {
     camera: Camera3D;
     light: Light3D;
     city: CityMap;
-    // The lamps of the traffic lights, that change color
-    cityObjects: Object3DProgram[] = [];
     // The lamp of each traffic light, by id (to change its color)
     lamps: Map<string, Object3DProgram> = new Map();
     // The road cells by position, to paint the lines between lanes
@@ -202,8 +187,7 @@ class CityScene extends Scene {
     // True while a request for the next step is waiting for the server
     waiting: boolean = false;
 
-    // Simulation step shown, and time since the last update (in milliseconds)
-    step: number = 0;
+    // Time since the last update (in milliseconds)
     running: boolean = true;
     elapsed: number = 0;
     updateDelay: number = 1000;
@@ -228,6 +212,8 @@ class CityScene extends Scene {
         });
 
         this.city = city;
+        const centerX = (city.width - 1) / 2;
+        const centerZ = (city.height - 1) / 2;
 
         // Camera looking at the center of the map
         this.camera = new Camera3D(
@@ -236,20 +222,20 @@ class CityScene extends Scene {
             0,                                          // Azimut
             1.2,                                        // Elevation
             [0, 0, 10],
-            [(city.width - 1) / 2, 0, (city.height - 1) / 2]);
+            [centerX, 0, centerZ]);
         this.camera.setupControls();
 
         // The low sun, to one side of the map
         this.light = new Light3D(
-            0,                                                  // ID
-            [(city.width - 1) / 2 + LIGHT_OFFSET[0], LIGHT_OFFSET[1], (city.height - 1) / 2 + LIGHT_OFFSET[2]],
+            0,                                          // ID
+            [centerX + LIGHT_OFFSET[0], LIGHT_OFFSET[1], centerZ + LIGHT_OFFSET[2]],
             LIGHT_AMBIENT,
             LIGHT_DIFFUSE,
             LIGHT_SPECULAR);
 
         // The stars of the sky
         this.addObject('stars', 'stars', {
-            a_position: { numComponents: 3, data: this.createStars(city) },
+            a_position: { numComponents: 3, data: this.createStars(centerX, centerZ) },
         }, [1, 1, 1, 1]);
 
         // Base shape for the lamps of the traffic lights
@@ -318,7 +304,7 @@ class CityScene extends Scene {
 
     // Random points on a big sphere around the center of the map. A simple
     // formula makes the random numbers, so the stars are the same every time.
-    createStars(city: CityMap): Float32Array {
+    createStars(centerX: number, centerZ: number): Float32Array {
         const stars = new Float32Array(3 * STAR_COUNT);
         let seed = 12345;
         const random = (): number => {
@@ -331,9 +317,9 @@ class CityScene extends Scene {
             const y = 2 * random() - 1;
             const angle = 2 * Math.PI * random();
             const ring = Math.sqrt(1 - y * y);
-            stars[3 * i] = (city.width - 1) / 2 + STAR_DISTANCE * ring * Math.cos(angle);
+            stars[3 * i] = centerX + STAR_DISTANCE * ring * Math.cos(angle);
             stars[3 * i + 1] = STAR_DISTANCE * y;
-            stars[3 * i + 2] = (city.height - 1) / 2 + STAR_DISTANCE * ring * Math.sin(angle);
+            stars[3 * i + 2] = centerZ + STAR_DISTANCE * ring * Math.sin(angle);
         }
         return stars;
     }
@@ -352,20 +338,6 @@ class CityScene extends Scene {
     // Flip it back, so the 3D city looks like the map file.
     sceneZ(z: number): number {
         return this.city.height - 1 - z;
-    }
-
-    // Creates a copy of the base cube with its position, scale and color
-    place(
-        name: string,
-        color: Color,
-        x: number, y: number, z: number,
-        sx: number, sy: number, sz: number,
-    ): Object3DProgram {
-        const object = this.duplicateObject(name, 'cube', color);
-        object.setPosition(x, y, z);
-        object.transforms.s = { x: sx, y: sy, z: sz };
-        this.cityObjects.push(object);
-        return object;
     }
 
     // Saves a box of the static map, to be merged with the others of its color
@@ -489,11 +461,9 @@ class CityScene extends Scene {
     buildCell(cell: MapCell): void {
         const x = cell.x;
         const z = this.sceneZ(cell.z);
-        const name = `${x}_${z}`;
 
         if (cell.type === 'road') {
-            const color = ROAD_COLORS[cell.dir ?? ''] ?? ROAD_DEFAULT;
-            this.addBox(color, x, 0, z, 1, 0.1, 1);
+            this.addBox(ROAD_COLORS[cell.dir ?? ''] ?? ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
             this.buildMarkings(cell, x, z);
 
         } else if (cell.type === 'obstacle') {
@@ -509,7 +479,10 @@ class CityScene extends Scene {
             // The black box (the top of it is at 1.6), and a thin face on top
             // of it that is the light: it changes to green or red
             this.addBox(HOUSING_COLOR, x, 1.4, z, 0.5, 0.4, 0.5);
-            const lamp = this.place(`lamp_${name}`, LAMP_COLOR, x, 1.61, z, 0.4, 0.02, 0.4);
+            const name = `lamp_${x}_${z}`;
+            const lamp = this.duplicateObject(name, 'cube', LAMP_COLOR);
+            lamp.setPosition(x, 1.61, z);
+            lamp.transforms.s = { x: 0.4, y: 0.02, z: 0.4 };
             this.lamps.set(cell.id ?? name, lamp);
         }
     }
@@ -517,7 +490,6 @@ class CityScene extends Scene {
     // Updates the scene with the state of the simulation
     applyState(state: CityState): void {
         this.runId = state.runId;
-        this.step = state.step;
         // With the test of many cars the fake cars keep moving
         this.running = state.running || this.stress !== null;
 
@@ -545,7 +517,6 @@ class CityScene extends Scene {
             if (existing === undefined) {
                 // A new car appears directly in its cell
                 this.cars.set(car.id, {
-                    id: car.id,
                     model: this.carCount % CAR_MODELS.length,
                     paint: PAINT_COLORS[this.carCount % PAINT_COLORS.length],
                     from: target,
@@ -615,43 +586,15 @@ class CityScene extends Scene {
         transforms: Mat4,
         viewProjectionMatrix: Mat4,
     ): void {
-        // World-View-Projection
-        const wvpMat: Mat4 = M4.multiply(viewProjectionMatrix, transforms);
-
-        // The matrix to be used for normal transformations
-        const normalMat = M4.transpose(M4.inverse(transforms));
-
         const uniforms = {
             u_world: transforms,
-            u_worldViewProjection: wvpMat,
-            u_worldInverseTransform: normalMat,
+            u_worldViewProjection: M4.multiply(viewProjectionMatrix, transforms),
+            // The matrix to be used for normal transformations
+            u_worldInverseTransform: M4.transpose(M4.inverse(transforms)),
             u_color: color,
         };
 
         this.drawObject(shape, uniforms);
-    }
-
-    prepareObject(object: Object3DProgram, viewProjectionMatrix: Mat4): void {
-        // Prepare the vector for translation and scale
-        const v3_tra: Vec3 = object.posArray;
-        const v3_sca: Vec3 = object.scaArray;
-
-        // Create the individual transform matrices
-        const scaMat: Mat4 = M4.scale(v3_sca);
-        const rotXMat: Mat4 = M4.rotationX(object.transforms.rr.x);
-        const rotYMat: Mat4 = M4.rotationY(object.transforms.rr.y);
-        const rotZMat: Mat4 = M4.rotationZ(object.transforms.rr.z);
-        const traMat: Mat4 = M4.translation(v3_tra);
-
-        // Create the composite matrix with all transformations
-        let transforms: Mat4 = M4.identity();
-        transforms = M4.multiply(scaMat, transforms);
-        transforms = M4.multiply(rotXMat, transforms);
-        transforms = M4.multiply(rotYMat, transforms);
-        transforms = M4.multiply(rotZMat, transforms);
-        transforms = M4.multiply(traMat, transforms);
-
-        this.drawTransformed('cube', object.color, transforms, viewProjectionMatrix);
     }
 
     // Draws many copies of a shape with one call. Every copy has its own
@@ -752,15 +695,15 @@ class CityScene extends Scene {
         gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
 
         // Ask for the next step of the simulation after the delay
-        if (!this.waiting) {
+        if (this.running && !this.waiting) {
             this.elapsed += deltaTime;
-            if (this.running && this.elapsed >= this.updateDelay) {
+            if (this.elapsed >= this.updateDelay) {
                 this.requestStep();
             }
         }
 
-        const t = Math.min(this.elapsed / this.updateDelay, 1);
-
+        // Move the cars smoothly from the previous cell to the new one
+        const t = this.running ? Math.min(this.elapsed / this.updateDelay, 1) : 1;
         for (const car of this.cars.values()) {
             car.pos[0] = car.from[0] + (car.to[0] - car.from[0]) * t;
             car.pos[1] = car.from[1] + (car.to[1] - car.from[1]) * t;
@@ -799,8 +742,10 @@ class CityScene extends Scene {
         for (const shape of this.staticShapes) {
             this.drawTransformed(shape.name, shape.color, IDENTITY, viewProjectionMatrix);
         }
-        for (const object of this.cityObjects) {
-            this.prepareObject(object, viewProjectionMatrix);
+        // The lamps of the traffic lights: a flat cube with a position and a scale
+        for (const lamp of this.lamps.values()) {
+            const world: Mat4 = M4.multiply(M4.translation(lamp.posArray), M4.scale(lamp.scaArray));
+            this.drawTransformed('cube', lamp.color, world, viewProjectionMatrix);
         }
         this.drawCars(t, viewProjectionMatrix);
 
