@@ -1,4 +1,10 @@
 #version 300 es
+/*
+ * I used Claude Sonnet 5.5 (Anthropic) for assistance and guidance in modifying this shader
+ * (Phong lighting and point lights for the traffic lights). Claude helped with ideas,
+ * suggestions on how to implement the features, and drafts of the code, which I then reviewed,
+ * ran and tested myself (browser tests) before adding it to the project.
+ */
 precision highp float;
 
 in vec3 v_normal;
@@ -14,8 +20,9 @@ uniform vec4 u_specularLight;
 uniform float u_shininess;
 
 // Point lights: the traffic lights that are green or red. Every one lights
-// only the area around it, up to its radius (it must match MAX_POINT_LIGHTS in city.ts)
-const int MAX_POINT_LIGHTS = 64;
+// only the area around it, up to its radius. city.ts writes in the next line
+// the number of point lights of the map, so none is left without light.
+const int MAX_POINT_LIGHTS = 8;
 uniform int u_pointLightCount;
 uniform vec3 u_pointLightPosition[MAX_POINT_LIGHTS];
 uniform vec3 u_pointLightColor[MAX_POINT_LIGHTS];

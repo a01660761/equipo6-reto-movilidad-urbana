@@ -1,4 +1,10 @@
 #version 300 es
+/*
+ * I used Claude Sonnet 5.5 (Anthropic) for assistance and guidance in modifying this shader
+ * (Phong lighting and point lights for the traffic lights). Claude helped with ideas,
+ * suggestions on how to implement the features, and drafts of the code, which I then reviewed,
+ * ran and tested myself (browser tests) before adding it to the project.
+ */
 in vec4 a_position;
 in vec3 a_normal;
 
