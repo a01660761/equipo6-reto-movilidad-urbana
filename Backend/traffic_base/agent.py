@@ -32,6 +32,20 @@ class Car(CellAgent):
         self.cell = cell
         self.route = path if route is not None else None # specify the route as a list of coordinates, if provided; otherwise, set it to None
         self.route_index = 0
+        self.blocked_turns = 0
+
+    def try_detour(self):
+        previous = self.route[self.route_index - 1] if self.route_index > 0 else None # get the previous position in the route, if it exists
+        alternative = self.model.find_route(
+            self.cell.coordinate,
+            self.route[-1], # get the Destination position in the route (D)
+            previous_position=previous, # pass the previous position to avoid going back to it
+            avoid_occupied_first_step=True, # avoid going to an occupied cell in the first step of the alternative route
+        )
+
+        remaining = len(self.route) - self.route_index # set the new distance to the destination as the remaining distance in the current route
+        if alternative is not None and len(alternative) <= remaining + 5:
+            self.route = self.route[:self.route_index] + tuple(alternative) # update the route to include the alternative route, if it is shorter than the remaining distance in the current route
 
     def step(self):
         if self.cell is None or self.route is None:
@@ -41,12 +55,31 @@ class Car(CellAgent):
             next_position = self.route[self.route_index + 1] # get the next position in the route
             next_cell = self.model.grid[next_position] # get the cell corresponding to the next position
 
+            # if any(
+            #     isinstance(agent, Car) # check for car ahead in the next cell
+            #     or (isinstance(agent, Traffic_Light) and not agent.state) #check for red traffic light in the next cell
+            #     for agent in next_cell.agents
+            # ):
+            #     return # if there is a traffic light in the next cell and it is red, the car won't move (MAIN TRAFFIC LIGHT RULE)
+
             if any(
-                isinstance(agent, Car) # check for car ahead in the next cell
-                or (isinstance(agent, Traffic_Light) and not agent.state) #check for red traffic light in the next cell
+                isinstance(agent, Traffic_Light) and not agent.state
                 for agent in next_cell.agents
-            ):
-                return # if there is a traffic light in the next cell and it is red, the car won't move (MAIN TRAFFIC LIGHT RULE)
+            ): # check for red traffic light in the next cell
+                self.blocked_turns = 0
+                return
+
+            if any(isinstance(agent, Car) for agent in next_cell.agents): # check for car ahead in the next cell
+                self.blocked_turns += 1
+                if self.blocked_turns >= 3: # counter for blocked turns
+                    self.try_detour()
+                    self.blocked_turns = 0
+                return
+
+            """if there is no acceptable detour in 3 turns, the car will try it again for the next 3 turns, 
+            until it finds a detour or reaches its destination """
+
+            self.blocked_turns = 0
 
             self.cell = next_cell
             self.route_index += 1

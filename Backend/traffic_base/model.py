@@ -198,7 +198,7 @@ class CityModel(Model):
 
         return turns
 
-    def find_route(self, start, destination):
+    def find_route(self, start, destination, *, previous_position=None, avoid_occupied_first_step=False): # the asterisk (*) indicates that the following parameters must be specified as keyword arguments
         goal_x, goal_y = destination
         if not (0 <= goal_x < self.width and 0 <= goal_y < self.height):
             return None
@@ -210,7 +210,7 @@ class CityModel(Model):
             x, y = position
             return abs(goal_x - x) + abs(goal_y - y) # Manhattan distance heuristic
 
-        start_state = (start, None)
+        start_state = (start, previous_position) # tuple with the current position and the previous position
         tie_breaker = count()
         pending = [(heuristic_function(start), 0, next(tie_breaker), start_state)] # we define the pending list as a priority queue, where each element is a tuple
         costs = {start_state: 0}
@@ -237,6 +237,11 @@ class CityModel(Model):
                 options.append(forward)
 
             for target in options:
+                if state == start_state and avoid_occupied_first_step and any(
+                    isinstance(agent, Car) for agent in self.grid[target].agents
+                ): # skip if the next position is occupied by a Car agent and we are at the first step of the route
+                    continue
+
                 next_state = (target, position)
                 next_distance = distance + 1
                 if next_distance >= costs.get(next_state, float("inf")):
