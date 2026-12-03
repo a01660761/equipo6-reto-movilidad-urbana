@@ -136,13 +136,25 @@ def get_city_state():
 def reset_city():
     global cityModel, currentStep
 
-    model = CityModel(1, map_name="2025_base.txt")
-    start, goal = (0, 0), (32, 10) # define the start and goal positions for the demo route
-    route = model.find_route(start, goal)
-    if route is None:
+    # model = CityModel(1, map_name="2025_base.txt")
+    # start, goal = (0, 0), (32, 10) # define the start and goal positions for the demo route
+    # route = model.find_route(start, goal)
+    # if route is None:
+    #     return jsonify({"error": "Demo route is unreachable."}), 500
+
+    # Car(model, model.grid[start], route=route) # create a new car at the start position with the demo route
+
+
+    # test with a shared route for multiple cars, to test the traffic light rules
+    model = CityModel(2, map_name="2025_base.txt")
+    merge_cell, goal = (1, 1), (32, 10)
+    shared_route = model.find_route(merge_cell, goal)
+    if shared_route is None:
         return jsonify({"error": "Demo route is unreachable."}), 500
 
-    Car(model, model.grid[start], route=route) # create a new car at the start position with the demo route
+    for start in ((0, 1), (1, 2)):
+        Car(model, model.grid[start], route=[start, *shared_route])
+    
     with simulation_lock:
         cityModel = model
         currentStep = 0
