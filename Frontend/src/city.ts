@@ -18,6 +18,7 @@
 'use strict';
 
 import * as twgl from 'twgl-base.js';
+import GUI from 'lil-gui';
 import { M4, V3, type Mat4, type Vec3 } from '../libs/3d-lib';
 import { Scene } from '../libs/scene_multi_shader.js';
 import { type Color } from '../libs/color.ts';
@@ -38,6 +39,8 @@ import vsInstancedGLSL from '../assets/shaders/vs_instanced.glsl?raw';
 import fsInstancedGLSL from '../assets/shaders/fs_instanced.glsl?raw';
 import vsStarsGLSL from '../assets/shaders/vs_stars.glsl?raw';
 import fsStarsGLSL from '../assets/shaders/fs_stars.glsl?raw';
+import vsEmissiveGLSL from '../assets/shaders/vs_emissive.glsl?raw';
+import fsEmissiveGLSL from '../assets/shaders/fs_emissive.glsl?raw';
 
 // Each direction has a slightly different tint, to check the orientation
 const ROAD_COLORS: Record<string, Color> = {
@@ -59,6 +62,17 @@ const LAMP_COLOR: Color = [0.95, 0.80, 0.10, 1];
 const HOUSING_COLOR: Color = [0.04, 0.04, 0.04, 1];
 const GREEN: Color = [0.10, 0.80, 0.20, 1];
 const RED: Color = [0.90, 0.15, 0.10, 1];
+// A traffic light that is green or red is a point light: it lights the
+// surfaces near it (the road, the buildings, the cars), up to its radius.
+// The maximum must be the same as MAX_POINT_LIGHTS in the fragment shaders.
+// The traffic light has a lamp on its top face and another one on its bottom
+// face, so it has two point lights: one over it and one under it
+const MAX_POINT_LIGHTS = 64;
+const POINT_LIGHT_RADIUS = 3.0;
+const POINT_LIGHT_HEIGHTS = [1.7, 1.1];
+const POINT_LIGHT_INTENSITY = 1.0;
+// Height of the top lamp and of the bottom lamp (the black box goes from 1.2 to 1.6)
+const LAMP_HEIGHTS = [1.61, 1.19];
 
 // Every box has 24 vertices, so a shape with this many boxes has less than
 // 65535 vertices, the limit of the indices
@@ -160,11 +174,21 @@ function showSimulationStatus(message: string): void {
 
 class CityScene extends Scene {
 
+    // Values that can be changed with the panel of the page
+    settings = {
+        shininess: SHININESS,
+        pointRadius: POINT_LIGHT_RADIUS,
+        pointIntensity: POINT_LIGHT_INTENSITY,
+    };
+
     camera: Camera3D;
     light: Light3D;
     city: CityMap;
     // The lamp of each traffic light, by id (to change its color)
     lamps: Map<string, Object3DProgram> = new Map();
+    // Positions and colors of the point lights sent to the shaders (3 numbers each)
+    pointPositions: Float32Array = new Float32Array(3 * MAX_POINT_LIGHTS);
+    pointColors: Float32Array = new Float32Array(3 * MAX_POINT_LIGHTS);
     // The road cells by position, to paint the lines between lanes
     roads: Map<string, MapCell> = new Map();
     // The static boxes of the map, grouped by color, and the shapes made from them
@@ -209,6 +233,7 @@ class CityScene extends Scene {
             flat: {vs: vsFlatGLSL, fs: fsFlatGLSL},
             instanced: {vs: vsInstancedGLSL, fs: fsInstancedGLSL},
             stars: {vs: vsStarsGLSL, fs: fsStarsGLSL},
+            emissive: {vs: vsEmissiveGLSL, fs: fsEmissiveGLSL},
         });
 
         this.city = city;
@@ -238,8 +263,9 @@ class CityScene extends Scene {
             a_position: { numComponents: 3, data: this.createStars(centerX, centerZ) },
         }, [1, 1, 1, 1]);
 
-        // Base shape for the lamps of the traffic lights
-        this.addObject('cube', 'flat', cubeFaceColors(0.5), [1, 1, 1, 1]);
+        // Base shape for the lamps of the traffic lights. They show their own
+        // color, without light, like a lamp that emits light
+        this.addObject('cube', 'emissive', cubeFaceColors(0.5), [1, 1, 1, 1]);
 
         // Every part of the models of the cars is an object of the scene
         this.wheelParts = this.addModel('wheel', wheelModel);
@@ -476,12 +502,12 @@ class CityScene extends Scene {
             // Road below, a post and the box of the light on top (only its top face changes)
             this.addBox(ROAD_DEFAULT, x, 0, z, 1, 0.1, 1);
             this.addBox(POST_COLOR, x, 0.6, z, 0.2, 1.2, 0.2);
-            // The black box (the top of it is at 1.6), and a thin face on top
-            // of it that is the light: it changes to green or red
+            // The black box (from 1.2 to 1.6), and a thin face on its top that is
+            // the light: it changes to green or red (the bottom face is drawn in render)
             this.addBox(HOUSING_COLOR, x, 1.4, z, 0.5, 0.4, 0.5);
             const name = `lamp_${x}_${z}`;
             const lamp = this.duplicateObject(name, 'cube', LAMP_COLOR);
-            lamp.setPosition(x, 1.61, z);
+            lamp.setPosition(x, LAMP_HEIGHTS[0], z);
             lamp.transforms.s = { x: 0.4, y: 0.02, z: 0.4 };
             this.lamps.set(cell.id ?? name, lamp);
         }
@@ -722,14 +748,38 @@ class CityScene extends Scene {
         this.camera.checkKeys();
         const viewProjectionMatrix = this.camera.setupViewProjection(gl);
 
-        // The light and the camera position are the same for all the shapes
+        // The green and red traffic lights are point lights
+        let pointCount = 0;
+        for (const lamp of this.lamps.values()) {
+            if (lamp.color === LAMP_COLOR) {
+                continue;
+            }
+            for (const height of POINT_LIGHT_HEIGHTS) {
+                if (pointCount >= MAX_POINT_LIGHTS) {
+                    break;
+                }
+                this.pointPositions.set([lamp.posArray[0], height, lamp.posArray[2]], 3 * pointCount);
+                this.pointColors.set([
+                    lamp.color[0] * this.settings.pointIntensity,
+                    lamp.color[1] * this.settings.pointIntensity,
+                    lamp.color[2] * this.settings.pointIntensity,
+                ], 3 * pointCount);
+                pointCount++;
+            }
+        }
+
+        // The lights and the camera position are the same for all the shapes
         const lightUniforms = {
             u_lightWorldPosition: this.light.posArray,
             u_viewWorldPosition: this.camera.posArray,
             u_ambientLight: this.light.ambient,
             u_diffuseLight: this.light.diffuse,
             u_specularLight: this.light.specular,
-            u_shininess: SHININESS,
+            u_shininess: this.settings.shininess,
+            u_pointLightCount: pointCount,
+            u_pointLightPosition: this.pointPositions,
+            u_pointLightColor: this.pointColors,
+            u_pointLightRadius: this.settings.pointRadius,
         };
         for (const program of this.programs.values()) {
             gl.useProgram(program.program);
@@ -742,10 +792,13 @@ class CityScene extends Scene {
         for (const shape of this.staticShapes) {
             this.drawTransformed(shape.name, shape.color, IDENTITY, viewProjectionMatrix);
         }
-        // The lamps of the traffic lights: a flat cube with a position and a scale
+        // The lamps of the traffic lights: a flat cube on the top and another one on the bottom
         for (const lamp of this.lamps.values()) {
-            const world: Mat4 = M4.multiply(M4.translation(lamp.posArray), M4.scale(lamp.scaArray));
-            this.drawTransformed('cube', lamp.color, world, viewProjectionMatrix);
+            for (const height of LAMP_HEIGHTS) {
+                const position = V3.create(lamp.posArray[0], height, lamp.posArray[2]);
+                const world: Mat4 = M4.multiply(M4.translation(position), M4.scale(lamp.scaArray));
+                this.drawTransformed('cube', lamp.color, world, viewProjectionMatrix);
+            }
         }
         this.drawCars(t, viewProjectionMatrix);
 
@@ -760,8 +813,24 @@ class CityScene extends Scene {
         this.countFrames(deltaTime);
     }
 
-    // No controls yet
+    // Setup UI controls to change the lights of the city
     setupUI(): void {
+        const gui = new GUI();
+
+        // Settings for the light of the sun
+        const lightFolder = gui.addFolder('Light:');
+        lightFolder.add(this.light.position, 'x', -100, 100).decimals(2);
+        lightFolder.add(this.light.position, 'y', 0, 100).decimals(2);
+        lightFolder.add(this.light.position, 'z', -100, 100).decimals(2);
+        lightFolder.addColor(this.light, 'ambient');
+        lightFolder.addColor(this.light, 'diffuse');
+        lightFolder.addColor(this.light, 'specular');
+        lightFolder.add(this.settings, 'shininess', 1, 200, 1);
+
+        // Settings for the lights of the traffic lights
+        const trafficFolder = gui.addFolder('Traffic lights:');
+        trafficFolder.add(this.settings, 'pointRadius', 0.5, 8).decimals(2);
+        trafficFolder.add(this.settings, 'pointIntensity', 0, 4).decimals(2);
     }
 }
 

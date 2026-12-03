@@ -14,6 +14,7 @@ uniform mat4 u_worldViewProjection;
 out vec3 v_normal;
 out vec3 v_surfaceToLight;
 out vec3 v_surfaceToView;
+out vec3 v_worldPosition;
 
 void main() {
     gl_Position = u_worldViewProjection * a_position;
@@ -23,6 +24,8 @@ void main() {
 
     // World position of the surface
     vec3 surfaceWorldPosition = (u_world * a_position).xyz;
+
+    v_worldPosition = surfaceWorldPosition;
 
     // Directions from the surface to the light and to the camera
     v_surfaceToLight = u_lightWorldPosition - surfaceWorldPosition;

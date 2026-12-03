@@ -4,6 +4,7 @@ precision highp float;
 in vec3 v_normal;
 in vec3 v_surfaceToLight;
 in vec3 v_surfaceToView;
+in vec3 v_worldPosition;
 in vec4 v_color;
 
 // Scene uniforms
@@ -11,6 +12,14 @@ uniform vec4 u_ambientLight;
 uniform vec4 u_diffuseLight;
 uniform vec4 u_specularLight;
 uniform float u_shininess;
+
+// Point lights: the traffic lights that are green or red. Every one lights
+// only the area around it, up to its radius (it must match MAX_POINT_LIGHTS in city.ts)
+const int MAX_POINT_LIGHTS = 64;
+uniform int u_pointLightCount;
+uniform vec3 u_pointLightPosition[MAX_POINT_LIGHTS];
+uniform vec3 u_pointLightColor[MAX_POINT_LIGHTS];
+uniform float u_pointLightRadius;
 
 out vec4 outColor;
 
@@ -32,8 +41,23 @@ void main() {
         }
     }
 
+    // Light of every point light: it is 1 at the lamp and 0 at the radius,
+    // so only the surfaces near the traffic light receive it
+    vec3 pointLightColor = vec3(0.0);
+    for (int i = 0; i < u_pointLightCount; i++) {
+        vec3 surfToPoint = u_pointLightPosition[i] - v_worldPosition;
+        float distanceToPoint = length(surfToPoint);
+        if (distanceToPoint >= u_pointLightRadius) {
+            continue;
+        }
+        float attenuation = 1.0 - distanceToPoint / u_pointLightRadius;
+        attenuation *= attenuation;
+        float pointDiffuse = max(dot(normal, surfToPoint / distanceToPoint), 0.0);
+        pointLightColor += pointDiffuse * attenuation * u_pointLightColor[i];
+    }
+
     vec3 ambientColor = v_color.rgb * u_ambientLight.rgb;
-    vec3 diffuseColor = diffuse * v_color.rgb * u_diffuseLight.rgb;
+    vec3 diffuseColor = (diffuse * u_diffuseLight.rgb + pointLightColor) * v_color.rgb;
     vec3 specularColor = specular * u_specularLight.rgb;
 
     outColor = vec4(ambientColor + diffuseColor + specularColor, v_color.a);
