@@ -44,7 +44,7 @@ class CityModel(Model):
         "Down": (0, -1),
     } # defines the offsets for each direction in the grid, used for moving agents in the simulation
 
-    def __init__(self, N, seed=42, *, map_name="2026_base.txt", periodic_spawn = False, spawn_interval = 5): # SPAWN INTERVAL
+    def __init__(self, N, seed=42, *, map_name="2026_base.txt", periodic_spawn = False, spawn_interval = 10): # SPAWN INTERVAL
 
         if not isinstance(spawn_interval, int) or spawn_interval < 1:
             raise ValueError("spawn_interval must be a positive integer.")
