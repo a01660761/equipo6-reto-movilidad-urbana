@@ -7,6 +7,13 @@ and inserted by the AI; I reviewed and validated whatever it gave me, prior to a
 In this file we define the class that represents the city model, which is responsible for managing 
 the agents and their interactions with the ambient; the city. Adding methods that allow the agents to 
 move through the city, find routes, and interact with traffic lights and other agents.
+
+AS a side note, our implementation of A* was merely inspired and motivated by one of our Advanced 
+Algorithms professors (Lizbeth Peralta), who asked us to develop the code for the algorithm in c++ 
+as part of our course. Obviously we couldn't use that code directly, but it helped us understand 
+the fundamentals behind the algorithm.
+
+Find it at: Docs/Resources/a-star.cpp (repository root)
 """
 
 from mesa import Model
@@ -307,29 +314,27 @@ class CityModel(Model):
 
             if spawned == 0:
                 self.running = False # if no cars were spawned, stop the simulation
-        
-        
 
-        import requests
-        import json
+        # import requests
+        # import json
 
-        url = "http://10.49.12.56:5000/api/"
-        endpoint = "attempt"
+        # url = "http://10.49.12.56:5000/api/"
+        # endpoint = "attempt"
 
-        data = {
-            "year" : 2026,
-            "classroom" : 322,
-            "name" : "Equipo 6",
-            "current_cars": sum(car.cell is not None for car in self.agents_by_type.get(Car, ())),
-            "total_arrived": self.completed_trips,
-            "total_spawned": self.generated_cars,
-        }
+        # data = {
+        #     "year" : 2026,
+        #     "classroom" : 322,
+        #     "name" : "Equipo 6",
+        #     "current_cars": sum(car.cell is not None for car in self.agents_by_type.get(Car, ())),
+        #     "total_arrived": self.completed_trips,
+        #     "total_spawned": self.generated_cars,
+        # }
 
-        headers = {
-            "Content-Type": "application/json"
-        }
+        # headers = {
+        #     "Content-Type": "application/json"
+        # }
 
-        response = requests.post(url+endpoint, data=json.dumps(data), headers=headers)
+        # response = requests.post(url+endpoint, data=json.dumps(data), headers=headers)
 
-        print("Request " + "successful" if response.status_code == 200 else "failed", "Status code:", response.status_code)
-        print("Response:", response.json())
+        # print("Request " + "successful" if response.status_code == 200 else "failed", "Status code:", response.status_code)
+        # print("Response:", response.json())
