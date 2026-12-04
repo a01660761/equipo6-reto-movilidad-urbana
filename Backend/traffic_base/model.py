@@ -307,3 +307,29 @@ class CityModel(Model):
 
             if spawned == 0:
                 self.running = False # if no cars were spawned, stop the simulation
+        
+        
+
+        import requests
+        import json
+
+        url = "http://10.49.12.56:5000/api/"
+        endpoint = "attempt"
+
+        data = {
+            "year" : 2026,
+            "classroom" : 322,
+            "name" : "Equipo 6",
+            "current_cars": sum(car.cell is not None for car in self.agents_by_type.get(Car, ())),
+            "total_arrived": self.completed_trips,
+            "total_spawned": self.generated_cars,
+        }
+
+        headers = {
+            "Content-Type": "application/json"
+        }
+
+        response = requests.post(url+endpoint, data=json.dumps(data), headers=headers)
+
+        print("Request " + "successful" if response.status_code == 200 else "failed", "Status code:", response.status_code)
+        print("Response:", response.json())

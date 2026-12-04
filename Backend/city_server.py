@@ -10,6 +10,7 @@ and inserted by the AI; I reviewed and validated whatever it gave me, prior to a
 """
 
 import os
+import requests
 from flask import Flask, request, jsonify
 from flask_cors import CORS, cross_origin
 from traffic_base.agent import *
@@ -132,6 +133,7 @@ def get_city_state():
             return jsonify({"error": "Initialize the simulation first."}), 409
         return jsonify(city_state(model))
 
+
 # reset the simulation to its initial state, with a new run_id and no cars in the grid
 @app.post("/api/reset")
 @cross_origin()
@@ -158,6 +160,7 @@ def reset_city():
     #     Car(model, model.grid[start], route=[start, *shared_route])
     
     model = CityModel(0, map_name="2026_base.txt", periodic_spawn=True) # CHANGE MAP NAME HERE TO TEST DIFFERENT MAPS
+    model.entry_candidates.extend([(1, 1), (1, 35), (34, 1), (34, 35)])
     
     with simulation_lock:
         cityModel = model
